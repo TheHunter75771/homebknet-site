@@ -30,7 +30,7 @@
   --card: #1a1b30;
   --border: #2e3050;
   --dash: #3a3c5e;       /* ticket perforations and input borders */
-  --bulb-off: #6d6a85;   /* decoration only, never text */
+  --bulb-off: #6d6a85;   /* bulbs and input borders: 3.6:1 on --bg, never text */
   --gold: #f5b942;
   --gold-pale: #ffd27a;
   --gold-glow: rgba(245, 185, 66, 0.55);
@@ -250,7 +250,7 @@ code { font-family: var(--mono); }
 .field label { font-weight: 700; font-size: 15px; }
 .field small { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .field input[type="text"] {
-  width: 100%; min-height: 48px; padding: 0 14px; border-radius: var(--r-field); border: 1px solid var(--dash);
+  width: 100%; min-height: 48px; padding: 0 14px; border-radius: var(--r-field); border: 1px solid var(--bulb-off);
   background: var(--bg); color: var(--text); font: 500 16px var(--font);
 }
 .field input[type="text"]:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -293,7 +293,7 @@ code { font-family: var(--mono); }
   .h2 { font-size: 56px; }
   .h2-sm { font-size: 44px; }
   .hero { margin-top: 12px; gap: 24px; align-items: flex-start; }
-  .hero > * { width: 100%; }
+  .hero > :not(.sr-only) { width: 100%; } /* never the hidden h1: it must stay 1px wide */
   .hero-lead { font-size: 19px; }
   .cta-row { flex-direction: row; flex-wrap: wrap; gap: 14px; width: auto; }
   .sign { padding: 16px; border-radius: var(--r-sign); background-size: 22px 22px; background-image: radial-gradient(circle, var(--gold) 3px, transparent 3.6px); }

@@ -27,7 +27,8 @@
     network: 'Couldn’t reach the server. Check your connection and try again.',
     server: 'Something went wrong on our side. Try again in a few minutes, or text ' + owner + '.',
     crypto: 'This browser can’t make a private link. Try an up-to-date browser, or text ' + owner + '.',
-    invalid: 'Something in the form wasn’t accepted. Check each field and try again.'
+    invalid: 'Something in the form wasn’t accepted. Check each field and try again.',
+    origin: 'The server didn’t accept a request from this page. Open homebknet.us directly and try again, or text ' + owner + '.'
   };
 
   function el(id) { return doc.getElementById(id); }
@@ -89,7 +90,11 @@
       if (f && FIELDS[f]) fieldError(f, 'invalid'); else generalError('invalid');
       return 'invalid';
     }
-    if (res.status === 403) { fieldError('houseCode', 'wrong'); return 'code'; }
+    if (res.status === 403) {
+      if (res.data && res.data.error === 'code') { fieldError('houseCode', 'wrong'); return 'code'; }
+      generalError('origin');
+      return 'origin';
+    }
     if (res.status === 429) { generalError('limit'); return 'limit'; }
     if (res.status === 0) { generalError('network'); return 'network'; }
     generalError('server');

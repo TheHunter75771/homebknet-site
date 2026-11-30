@@ -249,6 +249,8 @@ const CASES = [
   ['400 names the field', { status: 400, data: { error: 'invalid', field: 'username' } }, 'invalid', '#rq-user-err', /lowercase letters/],
   ['400 without a known field', { status: 400, data: { error: 'invalid', field: 'pubKey' } }, 'invalid', '#rq-err', /wasn’t accepted/],
   ['403 is the house code', { status: 403, data: { error: 'code' } }, 'code', '#rq-code-err', new RegExp(`isn’t right. Check it with ${OWNER}`)],
+  ['403 origin is not about the house code', { status: 403, data: { error: 'origin' } }, 'origin', '#rq-err', /didn’t accept a request from this page/],
+  ['403 with no body is not blamed on the house code', { status: 403 }, 'origin', '#rq-err', /didn’t accept a request from this page/],
   ['429 says try tomorrow', { status: 429, data: { error: 'limit' } }, 'limit', '#rq-err', /Try again tomorrow/],
   ['500 is our side', { status: 500 }, 'server', '#rq-err', /on our side/],
   ['201 without a usable id', { status: 201, data: { id: 'bad id!' } }, 'server', '#rq-err', /on our side/],
@@ -262,6 +264,7 @@ for (const [label, answer, outcome, errSel, text] of CASES) {
     assert.equal(p.q('#rq-send').disabled, false, 'the button comes back');
     assert.equal(p.q('#rq-done').hidden, true);
     assert.equal(p.w.localStorage.getItem('homebknet-ticket'), null);
+    if (outcome !== 'code') assert.equal(p.q('#rq-code').getAttribute('aria-invalid'), null, 'the house code is not marked wrong');
   });
 }
 
@@ -425,4 +428,61 @@ test('ticket: without JavaScript the page says what to do', () => {
   assert.equal(d.querySelector('#tk').hidden, true);
   assert.match(d.querySelector('noscript').textContent, new RegExp(`needs JavaScript.*text ${OWNER}`));
   assert.equal(d.querySelector('meta[name="referrer"]').getAttribute('content'), 'no-referrer');
+});
+
+test('ticket: a stale or unknown link never wipes the good ticket this browser keeps', async (t) => {
+  const T = core();
+  const good = T.encodeFragment((await newTicket(T)).ticket);
+  const p = await ticketPage(t, { status: { status: 404, data: { error: 'not_found' } } }, { stored: good });
+  assert.equal(p.state, 'missing');
+  assert.equal(p.w.localStorage.getItem('homebknet-ticket'), good, 'the saved ticket survives');
+  // Nor does a link the server never answered for get saved over it.
+  const q = await ticketPage(t, { status: () => { throw new Error('offline'); } }, { stored: good });
+  assert.equal(q.state, 'error');
+  assert.equal(q.w.localStorage.getItem('homebknet-ticket'), good);
+});
+
+test('ticket: a 404 for the stored ticket itself forgets it', async (t) => {
+  const p = await ticketPage(t, { status: { status: 404, data: { error: 'not_found' } } }, { noHash: true, stored: true });
+  assert.equal(p.state, 'missing');
+  assert.equal(p.w.localStorage.getItem('homebknet-ticket'), null);
+});
+
+test('ticket: the link is saved only after the server answers 200', async (t) => {
+  let answer;
+  const T = core();
+  const { ticket } = await newTicket(T);
+  const frag = T.encodeFragment(ticket);
+  const p = await load(t, 'ticket', { api: () => new Promise((r) => { answer = r; }), hash: `#${frag}` });
+  for (let i = 0; i < 50 && !answer; i++) await tick(10);
+  assert.equal(p.w.localStorage.getItem('homebknet-ticket'), null, 'not saved while waiting');
+  answer({ status: 200, data: { state: 'pending' } });
+  assert.equal(await p.w.HBKTicketPage.last, 'pending');
+  assert.equal(p.w.localStorage.getItem('homebknet-ticket'), frag);
+});
+
+test('ticket: a new link in the same tab shows the new ticket, and a late answer for the old one is ignored', async (t) => {
+  const T = core();
+  const a = await newTicket(T);
+  const b = await newTicket(T, 'BBECAwQFBgcICQoLDA0ODw');
+  const fa = T.encodeFragment(a.ticket);
+  const fb = T.encodeFragment(b.ticket);
+  const pending = {};
+  const api = async (url, body) => {
+    if (url === '/api/requests/ack') return { status: 204 };
+    if (body.id === a.ticket.id) return new Promise((r) => { pending.a = r; });
+    return { status: 200, data: { state: 'approved', sealed: await seal(b.k.pubKey, b.ticket.id, PAYLOAD) } };
+  };
+  const p = await load(t, 'ticket', { api, hash: `#${fa}` });
+  for (let i = 0; i < 50 && !pending.a; i++) await tick(10);
+  const first = p.w.HBKTicketPage.last;
+  p.w.location.hash = `#${fb}`;
+  for (let i = 0; i < 50 && p.w.HBKTicketPage.last === first; i++) await tick(10);
+  assert.equal(await p.w.HBKTicketPage.last, 'approved');
+  assert.equal(p.q('#tk-user').textContent, PAYLOAD.username);
+  // Now the old link's answer arrives. It must not replace what is on screen.
+  pending.a({ status: 200, data: { state: 'denied', note: 'old' } });
+  assert.equal(await first, 'stale');
+  assert.equal(p.q('#tk').getAttribute('data-state'), 'approved');
+  assert.equal(p.q('#tk-pass').textContent, PAYLOAD.password);
 });

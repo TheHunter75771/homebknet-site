@@ -154,7 +154,8 @@
   function saveTicket(frag) { try { var s = storage(); if (s) s.setItem(STORE_KEY, frag); return !!s; } catch (e) { return false; } }
   function loadTicket() { try { var s = storage(); return s ? s.getItem(STORE_KEY) : null; } catch (e) { return null; } }
   function forgetTicket(frag) {
-    try { var s = storage(); if (s && (!frag || s.getItem(STORE_KEY) === frag)) s.removeItem(STORE_KEY); } catch (e) { /* nothing to do */ }
+    // Only ever removes this browser's copy when it is the same ticket, so a stale link can't wipe a good one.
+    try { var s = storage(); if (s && frag && s.getItem(STORE_KEY) === frag) s.removeItem(STORE_KEY); } catch (e) { /* nothing to do */ }
   }
 
   // ---- the form, checked the same way the Worker checks it ----------------------

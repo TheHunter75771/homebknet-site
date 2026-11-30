@@ -136,7 +136,7 @@ simply left out of the card.
 
 ```bash
 cd ~/homebknet-site/tools
-npm ci                                    # jsdom 30 needs Node 22 or newer                                    # installs exactly what package-lock.json pins
+npm ci                                    # installs exactly what package-lock.json pins (jsdom 30 needs Node 22+)
 npm test                                  # build and privacy-guard checks, status.js in jsdom, and the
                                           # request and ticket pages (crypto round trip, every API answer)
 pip install --user fonttools brotli

@@ -13,6 +13,8 @@
   var owner = doc.documentElement.getAttribute('data-owner') || 'the owner';
   var ticket = null;
   var frag = null;
+  var fromLink = false; // true when the ticket came from this page's address, not from storage
+  var seq = 0; // each check gets a number; a late answer for an older link is ignored
 
   function el(id) { return doc.getElementById(id); }
 
@@ -62,32 +64,39 @@
 
   // Resolves to the state shown. Exported for the tests.
   function check() {
-    if (!ticket) { show('nolink'); return Promise.resolve('nolink'); }
+    if (!ticket) { seq++; show('nolink'); return Promise.resolve('nolink'); }
     show('loading');
-    var auth = { id: ticket.id, token: ticket.token };
+    var mine = ++seq;
+    var t = ticket, f = frag, viaLink = fromLink;
+    var auth = { id: t.id, token: t.token };
     return T.post('/api/requests/status', auth).then(function (res) {
+      if (mine !== seq) return 'stale';
       var d = res.data || {};
-      if (res.status === 404) { T.forgetTicket(frag); show('missing'); return 'missing'; }
+      if (res.status === 404) { T.forgetTicket(f); show('missing'); return 'missing'; }
       if (res.status === 429) { show('busy'); return 'busy'; }
       if (res.status !== 200) { show('error'); return 'error'; }
+      // The server knows this ticket, so it is worth keeping. Saved only now, never before an answer.
+      if (viaLink && d.state !== 'picked_up') T.saveTicket(f);
       if (d.state === 'pending') { show('pending'); return 'pending'; }
       if (d.state === 'denied') {
         var note = typeof d.note === 'string' ? d.note.trim().slice(0, 200) : '';
         show('denied', note ? ' Note from ' + owner + ': “' + note + '”' : '');
         return 'denied';
       }
-      if (d.state === 'picked_up') { T.forgetTicket(frag); show('picked_up'); return 'picked_up'; }
+      if (d.state === 'picked_up') { T.forgetTicket(f); show('picked_up'); return 'picked_up'; }
       if (d.state === 'approved') {
-        return T.openSealed(d.sealed, ticket.key, ticket.id).then(function (creds) {
+        return T.openSealed(d.sealed, t.key, t.id).then(function (creds) {
+          if (mine !== seq) return 'stale'; // never show (or ack) a login for a link no longer open
           showCreds(creds, d.access);
           // Only now, with the login on screen, tell the server it was picked up.
           return new Promise(function (resolve) { setTimeout(resolve, 0); }).then(function () {
             return T.post('/api/requests/ack', auth);
           }).then(function (ack) {
-            if (ack.status === 204) T.forgetTicket(frag);
+            if (ack.status === 204) T.forgetTicket(f);
             return 'approved';
           });
         }, function () {
+          if (mine !== seq) return 'stale';
           show('locked');
           return 'locked';
         });
@@ -97,14 +106,27 @@
     });
   }
 
-  function start() {
-    if (!el('tk') || !T) return;
+  // Reads the ticket from the address, or from this browser's copy when the address has none.
+  function read() {
     var hash = location.hash.replace(/^#/, '');
+    fromLink = !!hash;
     frag = hash || T.loadTicket() || '';
     ticket = T.decodeFragment(frag);
-    if (ticket && hash) T.saveTicket(hash);
-    el('tk-retry').addEventListener('click', function () { window.HBKTicketPage.last = check(); });
     window.HBKTicketPage.last = check();
+  }
+
+  function start() {
+    if (!el('tk') || !T) return;
+    el('tk-retry').addEventListener('click', function () { window.HBKTicketPage.last = check(); });
+    // A new link pasted into the same tab: show that ticket, not the old one.
+    window.addEventListener('hashchange', function () {
+      el('tk-creds').hidden = true;
+      el('tk-user').textContent = '';
+      el('tk-pass').textContent = '';
+      el('tk-server').textContent = '';
+      read();
+    });
+    read();
   }
 
   window.HBKTicketPage = { check: check, last: null };

@@ -306,7 +306,8 @@ test('_headers: strict CSP for every page, and no-referrer, no-store on /ticket'
   const csp = blocks['/*']['Content-Security-Policy'];
   for (const d of ["script-src 'self'", "style-src 'self'", "connect-src 'self'", "default-src 'none'", "form-action 'none'"]) assert.ok(csp.includes(d), d);
   assert.ok(!/unsafe-inline|unsafe-eval/.test(csp));
-  assert.equal(blocks['/ticket']['Referrer-Policy'], 'no-referrer');
+  assert.equal(blocks['/*']['Referrer-Policy'], 'no-referrer', 'covers /ticket, which carries the private link');
+  assert.equal(blocks['/ticket']['Referrer-Policy'], undefined, 'not repeated, so Pages does not send it twice');
   assert.equal(blocks['/ticket']['Cache-Control'], 'no-store');
   assert.equal(blocks['/request']['Cache-Control'], 'no-store');
 });
@@ -690,4 +691,33 @@ test('a sample build writes preview/ and never dist/', async () => {
   assert.match(traversal.stderr, /must name a fixture/);
   assert.equal(existsSync(path.join(site, 'preview')), false, 'a failed sample build removes preview/');
   assert.deepEqual(await leftovers(site), []);
+});
+
+// jsdom has no layout, so these read the built stylesheet. They guard the two layout rules the review found.
+const builtCss = async () => readFile(path.join(out, 'assets', (await readdir(path.join(out, 'assets'))).find((f) => /^site\.[0-9a-f]{10}\.css$/.test(f))), 'utf8');
+
+test('no rule widens every child of a block, so the hidden h1 stays 1px and nothing scrolls sideways', async () => {
+  const css = await builtCss();
+  // A "> *" rule that sets a width would also hit .sr-only elements and stretch them across the page.
+  for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    if (/>\s*\*/.test(m[1]) && /(^|;)\s*(min-)?width\s*:/.test(m[2])) assert.fail(`"${m[1].trim()}" sets a width on every child`);
+  }
+  assert.match(css, /\.hero\s*>\s*:not\(\.sr-only\)\s*\{width:\s*100%\}/);
+  assert.match(css, /\.sr-only\{[^}]*width:\s*1px/);
+  // The hidden heading really is in the hero, so the rule above matters.
+  assert.ok(html.includes('<h1 id="hero-title" class="sr-only">'));
+});
+
+test('text inputs have a border with at least 3:1 contrast against their background', async () => {
+  const css = await builtCss();
+  const token = (name) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, 'i'))[1];
+  const rule = css.match(/\.field input\[type="text"\]\{([^}]*)\}/)[1];
+  const border = rule.match(/border:\s*1px solid var\(--([\w-]+)\)/)[1];
+  const bg = rule.match(/background:\s*var\(--([\w-]+)\)/)[1];
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [hi, lo] = [lum(token(border)), lum(token(bg))].sort((x, y) => y - x);
+  assert.ok((hi + 0.05) / (lo + 0.05) >= 3, `--${border} on --${bg} is ${((hi + 0.05) / (lo + 0.05)).toFixed(2)}:1`);
 });
