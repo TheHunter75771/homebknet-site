@@ -20,7 +20,7 @@ src/assets/status.js   homepage: live status on the sign and the game tickets, n
 src/assets/ticket-core.js  /request and /ticket: keys, pickup link, unsealing, API calls (no DOM)
 src/assets/request.js  /request page logic
 src/assets/ticket.js   /ticket page logic
-src/assets/fonts/      Big Shoulders Display variable, Latin subset, plus its licence (OFL)
+src/assets/fonts/      Big Shoulders Display and Figtree, variable, Latin subsets, plus their licences (OFL)
 src/_headers           CSP and caching for Cloudflare Pages
 src/*.png, *.ico, *.svg  favicon, iPhone icon, social preview image
 fixtures/              sample status.json files for local preview and tests
@@ -148,7 +148,8 @@ to `main`, plus a gitleaks scan of the full git history.
 
 ## Licence
 
-The code is under the MIT licence (`LICENSE`). Big Shoulders Display is under the SIL Open Font License
-1.1; its licence is in `src/assets/fonts/OFL-big-shoulders.txt` and is shipped next to the font in
-`dist/`. Body text and addresses use the system fonts. Inter (also OFL, `tools/fonts/OFL-inter.txt`) is
+The code is under the MIT licence (`LICENSE`). Big Shoulders Display (headings) and Figtree (body text)
+are under the SIL Open Font License 1.1; their licences are in `src/assets/fonts/OFL-big-shoulders.txt`
+and `src/assets/fonts/OFL-figtree.txt` and are shipped next to the fonts in `dist/`. Addresses and
+logins use the system monospace font. Inter (also OFL, `tools/fonts/OFL-inter.txt`) is
 only used to draw the social preview image and is not shipped.

@@ -278,8 +278,9 @@ test('copy buttons stay hidden without a clipboard', async (t) => {
   for (const b of p.d.querySelectorAll('[data-copy]')) assert.equal(b.hidden, true);
 });
 
-test('the build ships all three pages, the font and its licence, and no Inter', async () => {
-  for (const f of ['index.html', 'request.html', 'ticket.html', 'assets/fonts/big-shoulders-display-2.002-latin-wght.woff2', 'assets/fonts/OFL-big-shoulders.txt']) {
+test('the build ships all three pages, both fonts and their licences, and no Inter', async () => {
+  for (const f of ['index.html', 'request.html', 'ticket.html', 'assets/fonts/big-shoulders-display-2.002-latin-wght.woff2', 'assets/fonts/OFL-big-shoulders.txt',
+    'assets/fonts/figtree-2.002-latin-wght.woff2', 'assets/fonts/OFL-figtree.txt']) {
     assert.ok(existsSync(path.join(out, f)), f);
   }
   assert.deepEqual((await readdir(path.join(out, 'assets', 'fonts'))).filter((f) => /inter/i.test(f)), []);
