@@ -1,0 +1,3 @@
+# Sample login for the dev fake API and the ticket tests (not a real password), 2026-11-30
+0423c0221fc16ef3850ecf1073572152f17098f6:tools/serve.mjs:generic-api-key:111
+0423c0221fc16ef3850ecf1073572152f17098f6:tools/test/tickets.test.mjs:generic-api-key:21
