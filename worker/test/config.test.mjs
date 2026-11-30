@@ -55,11 +55,35 @@ test('wrangler.toml: name, route, vars, and no workers.dev address', () => {
   const date = line(/^compatibility_date\s*=\s*"([^"]*)"/m);
   assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(Date.parse(date) <= Date.now(), 'compatibility_date is not in the future');
-  assert.match(toml, /^routes\s*=\s*\[\s*\{\s*pattern\s*=\s*"homebknet\.us\/status\.json"\s*,\s*zone_name\s*=\s*"homebknet\.us"\s*\}\s*\]\s*$/m);
+  // Exactly two routes: the status file and the account-request API. Nothing else on the apex.
+  const routes = toml.match(/^routes\s*=\s*\[([^\]]*)\]/m);
+  assert.ok(routes, 'routes');
+  assert.deepEqual([...routes[1].matchAll(/\{\s*pattern\s*=\s*"([^"]*)"\s*,\s*zone_name\s*=\s*"([^"]*)"\s*\}/g)].map((m) => [m[1], m[2]]),
+    [['homebknet.us/status.json', 'homebknet.us'], ['homebknet.us/api/*', 'homebknet.us']]);
+  assert.equal(routes[1].replace(/\{[^}]*\}/g, '').replace(/[\s,]/g, ''), '', 'nothing but the two routes');
   assert.equal(line(/^workers_dev\s*=\s*(\w+)/m), 'false');
+  assert.equal(line(/^preview_urls\s*=\s*(\w+)/m), 'false');
   assert.equal(line(/^NOTICE_TEXT\s*=\s*"([^"]*)"/m), '');
   assert.equal(line(/^NOTICE_LEVEL\s*=\s*"([^"]*)"/m), 'info');
   assert.equal(line(/^CACHE_SECONDS\s*=\s*"([^"]*)"/m), '30');
+});
+
+test('wrangler.toml: the D1 binding (placeholder id only), migrations and the daily retention cron', () => {
+  const toml = readFileSync(path.join(WORKER, 'wrangler.toml'), 'utf8');
+  const d1 = toml.match(/^\[\[d1_databases\]\]\n((?:[a-z_]+\s*=\s*"[^"]*"\n)+)/m);
+  assert.ok(d1, '[[d1_databases]] block');
+  const kv = Object.fromEntries([...d1[1].matchAll(/^([a-z_]+)\s*=\s*"([^"]*)"/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(kv, {
+    binding: 'DB', database_name: 'homebknet-requests', database_id: '00000000-0000-0000-0000-000000000000', migrations_dir: 'migrations',
+  }, 'the repo is public: the real database_id is pasted in by hand before deploying, never committed');
+  assert.equal((toml.match(/\[\[d1_databases\]\]/g) || []).length, 1);
+  const crons = toml.match(/^\[triggers\]\ncrons\s*=\s*\[\s*"([^"]+)"\s*\]/m);
+  assert.ok(crons, '[triggers] crons');
+  const [min, hour, dom, mon, dow] = crons[1].split(' ');
+  assert.ok(/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === '*' && mon === '*' && dow === '*', `once a day: ${crons[1]}`);
+  for (const secret of ['HOUSE_CODE', 'ADMIN_TOKEN', 'IP_SALT']) {
+    assert.doesNotMatch(toml, new RegExp(`^\\s*${secret}\\s*=`, 'm'), `${secret} is a secret, never a var`);
+  }
 });
 
 test('package.json: no runtime dependencies, wrangler pinned exactly and locked', () => {
