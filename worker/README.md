@@ -1,8 +1,10 @@
 # homebknet-status Worker
 
-The Cloudflare Worker behind `https://homebknet.us/status.json`. The homepage's `status.js` fetches that
-file every 60 seconds and fills in the status chips. The Worker is routed on that one path only; everything
-else on `homebknet.us` stays on Cloudflare Pages. It has no runtime dependencies (plain ES modules).
+The Cloudflare Worker behind `https://homebknet.us/status.json` and the account-request API under
+`https://homebknet.us/api/*`. The homepage's `status.js` fetches the status file every 60 seconds and fills
+in the status chips; the site's `/request` and `/ticket` pages and the mediaserver dashboard use the API
+(see [Account requests](#account-requests)). The Worker is routed on those two paths only; everything else
+on `homebknet.us` stays on Cloudflare Pages. It has no runtime dependencies (plain ES modules).
 
 The response shape is the one in the site's `fixtures/status.normal.json`:
 
@@ -65,10 +67,13 @@ source (the game PC reporting in), which doesn't exist yet.
 ```bash
 cd worker
 npm test          # node --test, offline; no install needed
-npm run mutate    # breaks 31 guards one at a time and checks the tests catch each one
+npm run mutate    # breaks 52 guards one at a time and checks the tests catch each one
 ```
 
-`fetch`, `connect` and `caches.default` are all faked, so nothing touches the network. One group of tests
+`fetch`, `connect`, `caches.default` and the D1 database are all faked, so nothing touches the network.
+The D1 stand-in (`test/helpers/fake-d1.mjs`) knows exactly the statements in `src/sql.js`.
+`test/sql.test.mjs` runs `migrations/` and those same statements on real SQLite (Python's built-in
+`sqlite3`, skipped if there is no `python3`) and checks the stand-in gives the same answer at every step. One group of tests
 feeds the Worker's output through the site's real `status.js` in jsdom. It needs the site's dev tools
 installed (`npm install` in the site's `tools/`) and is skipped otherwise. The shape checks against every
 fixture always run.
@@ -92,8 +97,10 @@ npx wrangler login    # opens a browser; sign in to the account that has homebkn
 npx wrangler deploy
 ```
 
-`wrangler deploy` uploads the Worker, sets the three vars from `wrangler.toml`, and adds the route
-`homebknet.us/status.json`. Run `npm run check` first if you want to see the bundle without uploading.
+`wrangler deploy` uploads the Worker, sets the three vars from `wrangler.toml`, adds the routes
+`homebknet.us/status.json` and `homebknet.us/api/*`, and sets the daily cron. Run `npm run check` first if
+you want to see the bundle without uploading. Before the first deploy with the API, do the one-time
+setup in [Account requests](#account-requests): a deploy with the placeholder `database_id` won't work.
 
 `wrangler` is pinned to an exact version because it holds the Cloudflare login. `compatibility_date` is
 the date that version's bundled runtime declares (`node -p "require('workerd').compatibilityDate"`
@@ -148,6 +155,91 @@ If Minecraft is always `offline` even while you're playing, check that `game.hom
 DNS-only (grey cloud). Workers can't open sockets to Cloudflare-proxied addresses, so a proxied record
 makes every ping fail.
 
+## Account requests
+
+Friends ask for a streaming account on `homebknet.us/request`; the mediaserver dashboard polls the
+queue and answers. The contract is C1/C2 in the site plan; this is the Worker's side of it.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `POST /api/requests` | the `/request` page | `{name, username?, contact?, houseCode, tokenHash, pubKey, agree:true}` &rarr; `201 {"id"}` |
+| `POST /api/requests/status` | the `/ticket` page | `{id, token}` &rarr; `{state, note?, sealed?, access?}` |
+| `POST /api/requests/ack` | the `/ticket` page | `{id, token}` &rarr; `204`; an approved request drops its ciphertext and becomes `picked_up` |
+| `GET /api/admin/requests` | dashboard | every stored request, newest first |
+| `POST /api/admin/requests/:id/approve` | dashboard | `{sealed, access}` &rarr; `204`, `409` if not pending |
+| `POST /api/admin/requests/:id/deny` | dashboard | `{note?}` &rarr; `204`, `409` if not pending |
+
+The rules:
+
+- **Secrets** `HOUSE_CODE`, `ADMIN_TOKEN` and `IP_SALT` are Worker secrets, never vars and never in this
+  repo. If any is missing or blank, or the `DB` binding is missing, every `/api/*` route answers
+  `503 {"error":"unavailable"}`. It never runs open.
+- **Admin routes** need `Authorization: Bearer <ADMIN_TOKEN>`, else `401`.
+- **Public POSTs** refuse an `Origin` other than `https://homebknet.us` (`403 {"error":"origin"}`).
+  Requests without an `Origin` header (not a browser) are let through.
+- **Every POST** needs `Content-Type: application/json` (`415`) and a body of at most 4 KB (`413`; the
+  declared length is checked before reading, and a body without one is cut off at 4 KB).
+- **Validation** failures are `400 {"error":"invalid","field":"<name>"}`. Name: 1-60 characters, no
+  control, bidi or invisible characters, no `<` or `>`. Username: optional, `a-z 0-9 . _ -`, 2-32 after
+  lowercasing. Contact: optional, up to 100 characters, no control characters. `pubKey` must be a raw
+  P-256 public key. `sealed` must be `{"v":1,"epk","iv","ct"}` with base64url values of the C1 sizes, at
+  most 2 KB.
+- **House code**: compared trimmed and case-insensitively, in constant time. Wrong: `403 {"error":"code"}`.
+- **Limits** per client per UTC day: 3 stored requests, 10 wrong house codes, then `429 {"error":"limit"}`
+  for everything (even the right code). At most 50 pending requests in total, then `429`. The client is
+  `CF-Connecting-IP`, kept only as an HMAC-SHA-256 under `IP_SALT`; the address itself is never stored.
+- **Pickup links**: an unknown id and a wrong token get the identical `404`. Only the SHA-256 of the
+  token is stored, and the password is stored only as ciphertext that the link alone can open.
+- **Retention**: a daily cron deletes requests answered more than 30 days ago, pending requests older
+  than 30 days, and per-client counters older than 2 days.
+- **Headers**: the same set as `/status.json` (`Cache-Control: no-store` included), no CORS headers.
+- **Logs** say what happened ("request stored"), never who: no names, contacts, tokens, keys or addresses.
+
+### One-time setup
+
+Signed in with `npx wrangler login` (see [Deploy](#deploy)), from this folder:
+
+1. Create the database:
+
+   ```bash
+   npx wrangler d1 create homebknet-requests
+   ```
+
+   It prints a `database_id`. Paste it over the all-zero placeholder in `wrangler.toml`
+   (`[[d1_databases]]`). The id is not a secret, but keep that edit local (don't commit it): this repo
+   is public and the test suite expects the placeholder. `git update-index --skip-worktree wrangler.toml`
+   keeps git from showing it as a change; undo with `--no-skip-worktree` before editing the file for
+   anything else.
+2. Create the tables:
+
+   ```bash
+   npx wrangler d1 migrations apply homebknet-requests --remote
+   ```
+
+3. Set the three secrets. Each command asks for the value; nothing is echoed or saved in your shell
+   history.
+
+   ```bash
+   npx wrangler secret put HOUSE_CODE    # the word you hand out to friends
+   npx wrangler secret put ADMIN_TOKEN   # a long random string, e.g. from: openssl rand -base64 32
+   npx wrangler secret put IP_SALT       # another long random string; never reuse ADMIN_TOKEN
+   ```
+
+   Put the same `ADMIN_TOKEN` in the dashboard's Settings (`requestsToken`). `IP_SALT` is never needed
+   anywhere else.
+4. Deploy: `npm test`, then `npx wrangler deploy`.
+
+Check it answered (the API refuses a GET on the public route, which proves it's the Worker):
+
+```bash
+curl -si https://homebknet.us/api/requests | grep -iE '^(HTTP|cache-control|allow)'
+# HTTP/2 405, cache-control: no-store, allow: POST
+```
+
+A `503` there means a secret or the database binding is missing. To change the house code later, run
+`npx wrangler secret put HOUSE_CODE` again; it takes effect without a deploy. Later schema changes go
+in a new numbered file in `migrations/`, applied with the same `migrations apply` command.
+
 ## Adding a game server
 
 1. Add it to the site's `content/games.json` (that's the source of truth).
@@ -158,13 +250,17 @@ makes every ping fail.
 ## Files
 
 ```
-src/index.js        entry: wires fetch, cloudflare:sockets, caches.default and the isolate state in
+src/index.js        entry: wires fetch, cloudflare:sockets, caches.default and the isolate state in;
+                    sends /api/* to api.js; the daily cron runs retention
 src/handler.js      /status.json: routing, isolate memory and Cache API, notice, headers, the document
+src/api.js          /api/*: account requests, pickup, admin, limits, retention
+src/sql.js          every D1 statement the API runs
+migrations/         D1 schema (wrangler d1 migrations apply)
 src/watch.js        Jellyfin health probe
 src/minecraft.js    VarInt, Server List Ping packets, response parsing and validation
 src/games.js        the game list and each game's probe type
 test/               node:test suites, fakes in test/helpers/, mutation runner in mutations.mjs
-wrangler.toml       name, route, vars
+wrangler.toml       name, routes, D1 binding (placeholder id), cron, vars
 package-lock.json   the pinned wrangler and its dependencies (dev only)
 ```
 

@@ -1,4 +1,5 @@
-# homebknet-status: serves https://homebknet.us/status.json for the static homepage (Cloudflare Pages).
+# homebknet-status: serves https://homebknet.us/status.json for the static homepage (Cloudflare Pages)
+# and the account-request API under https://homebknet.us/api/*.
 # Deploy: npx wrangler login, then npx wrangler deploy (see README.md).
 name = "homebknet-status"
 main = "src/index.js"
@@ -10,7 +11,27 @@ compatibility_date = "2026-10-19"
 workers_dev = false
 preview_urls = false
 
-routes = [{ pattern = "homebknet.us/status.json", zone_name = "homebknet.us" }]
+routes = [
+  { pattern = "homebknet.us/status.json", zone_name = "homebknet.us" },
+  { pattern = "homebknet.us/api/*", zone_name = "homebknet.us" },
+]
+
+# Account requests (src/api.js). Create the database once with
+#   npx wrangler d1 create homebknet-requests
+# and paste the database_id it prints here (it is an identifier, not a secret). The all-zero id
+# below is a placeholder; replace it before the first deploy (README.md, "Account requests").
+# Secrets (never in this file): HOUSE_CODE, ADMIN_TOKEN, IP_SALT via `npx wrangler secret put`.
+# Without all three the API answers 503.
+[[d1_databases]]
+binding = "DB"
+database_name = "homebknet-requests"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Retention: once a day, delete requests answered more than 30 days ago, pending requests older
+# than 30 days, and per-client counters older than 2 days.
+[triggers]
+crons = ["17 4 * * *"]
 
 [vars]
 # Maintenance banner on the homepage. Plain text, at most 200 characters; empty means no banner.
