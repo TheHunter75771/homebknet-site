@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  handleApi, runRetention, secretsEqual, cleanSealed, b64urlEncode, b64urlDecode,
+  handleApi, runRetention, secretsEqual, cleanSealed, clientKey, b64urlEncode, b64urlDecode,
   MAX_BODY_BYTES, MAX_PENDING, SECRETS,
 } from '../src/api.js';
 import { RESPONSE_HEADERS } from '../src/handler.js';
@@ -382,7 +382,7 @@ test('optional fields may be absent, null or blank', async () => {
 
 const BAD_FIELDS = [
   ['name', [undefined, null, '', '    ', 42, ['Sam'], { a: 1 }, 'x'.repeat(61), 'Sam <b>', 'a>b', 'line\nbreak', 'tab\there',
-    'nul\u0000', 'del\u007f', 'c1\u0085', 'bidi\u202eevil', 'zero\u200bwidth', 'iso\u2066late', 'b\ufeffom', 'sep\u2028x']],
+    'nul\u0000', 'del\u007f', 'c1\u0085', 'bidi\u202eevil', 'zero\u200bwidth', 'lrm\u200e', 'rlm\u200fx', 'wj\u2060x', 'lre\u202ax', 'iso\u2066late', 'pdi\u2069x', 'b\ufeffom', 'sep\u2028x']],
   ['username', [42, true, ['a'], 'a', 'A', 'x'.repeat(33), 'has space', 'sam!', 'sam/../x', 'caf\u00e9', 'sam@host', '\u0430dmin']],
   ['contact', [42, { a: 1 }, 'x'.repeat(101), 'call\nme', 'esc\u001b[31m', 'rlo\u202e']],
   ['houseCode', [undefined, null, '', '   ', 42, ['Lantern']]],
@@ -436,6 +436,15 @@ test('length limits count characters, not bytes, and the edges are allowed', asy
   assert.equal(r3.status, 201, 'two-character username; < and > are allowed in contact');
   const r4 = await s.submit(await makeFriend(), { username: 'x'.repeat(32) }, { ip: 'd' });
   assert.equal(r4.status, 201);
+});
+
+test('names may use ZWNJ and ZWJ (scripts that need them, emoji sequences)', async () => {
+  const s = setup();
+  for (const [i, name] of ['\u0645\u06cc\u200c\u062e\u0648\u0627\u0645', 'Sam \u{1f468}\u200d\u{1f469}\u200d\u{1f467}', 'a\u200db'].entries()) {
+    const r = await s.submit(await makeFriend(), { name }, { ip: `zw-${i}` });
+    assert.equal(r.status, 201, JSON.stringify(name));
+    assert.equal(s.row(r.body.id).name, name);
+  }
 });
 
 test('the house code is compared trimmed and case-insensitively', async () => {
@@ -517,6 +526,69 @@ test('clients are told apart by CF-Connecting-IP only (X-Forwarded-For is ignore
   for (let i = 0; i < 3; i++) await s.submit(await makeFriend(), {}, { headers: { 'x-forwarded-for': `client-${i}` } });
   const r = await s.submit(await makeFriend(), {}, { headers: { 'x-forwarded-for': 'client-99' } });
   assert.equal(r.status, 429);
+});
+
+test('clientKey: IPv4 as is, IPv6 by its /64, IPv4-mapped IPv6 as IPv4', () => {
+  const cases = [
+    ['127.0.0.1', '127.0.0.1'],
+    [' 127.0.0.1 ', '127.0.0.1'],
+    ['2001:db8:1:2::1', '2001:db8:1:2::/64'],
+    ['2001:0DB8:0001:0002:aaaa:bbbb:cccc:dddd', '2001:db8:1:2::/64'],
+    ['2001:db8:1:2:ffff:ffff:ffff:ffff', '2001:db8:1:2::/64'],
+    ['[2001:db8:1:2::9]', '2001:db8:1:2::/64'],
+    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
+    ['2001:db8::7', '2001:db8:0:0::/64'],
+    ['2001:db8::1:2:3:4', '2001:db8:0:0::/64'],
+    ['2001:db8:1::', '2001:db8:1:0::/64'],
+    ['::1', '0:0:0:0::/64'],
+    ['::', '0:0:0:0::/64'],
+    ['::ffff:127.0.0.1', '127.0.0.1'],
+    ['::FFFF:7f00:1', '127.0.0.1'],
+    ['0:0:0:0:0:ffff:127.0.0.1', '127.0.0.1'],
+    ['64:ff9b::127.0.0.1', '64:ff9b:0:0::/64'], // NAT64 is ordinary IPv6
+    ['', ''],
+    [null, ''],
+    ['not-an-ip', 'not-an-ip'],
+    ['2001:db8::1::2', '2001:db8::1::2'], // two '::': used as given
+    ['1:2:3:4:5:6:7:8:9', '1:2:3:4:5:6:7:8:9'],
+    ['2001:db8:12345::1', '2001:db8:12345::1'],
+    // An octet over 255 (built at runtime: the privacy test refuses dotted-quad literals).
+    ...(() => { const bad = `::ffff:${[300, 1, 1, 1].join('.')}`; return [[bad, bad]]; })(),
+  ];
+  for (const [raw, want] of cases) assert.equal(clientKey(raw), want, String(raw));
+});
+
+test('rotating IPv6 addresses inside one /64 hits the 10-wrong-code limit', async () => {
+  const s = setup();
+  const friend = await makeFriend();
+  for (let i = 1; i <= 10; i++) {
+    const r = await s.submit(friend, { houseCode: `wrong-${i}` }, { ip: `2001:db8:1:2::${i.toString(16)}` });
+    assert.equal(r.status, 403, `guess ${i}`);
+  }
+  for (const ip of ['2001:db8:1:2::ff', '2001:db8:1:2:dead:beef:1:2']) {
+    assert.equal((await s.submit(friend, { houseCode: 'again' }, { ip })).status, 429, ip);
+    assert.equal((await s.submit(friend, {}, { ip })).status, 429, `${ip} with the right code`);
+  }
+  assert.equal(s.db.counters.length, 1, 'one counter row for the whole /64');
+  assert.equal((await s.submit(friend, {}, { ip: '2001:db8:1:3::1' })).status, 201, 'the next /64 is a different client');
+});
+
+test('rotating IPv6 addresses inside one /64 hits the 3-accepted limit', async () => {
+  const s = setup();
+  for (let i = 1; i <= 3; i++) assert.equal((await s.submit(await makeFriend(), {}, { ip: `2001:db8:a:b::${i}` })).status, 201);
+  assert.equal((await s.submit(await makeFriend(), {}, { ip: '2001:db8:a:b:1:2:3:4' })).status, 429);
+  assert.equal((await s.submit(await makeFriend(), {}, { ip: '2001:db8:a:c::1' })).status, 201, 'a different /64');
+  assert.deepEqual(s.db.counters.map((c) => c.accepted).sort(), [1, 3]);
+  assert.equal(s.db.counters.find((c) => c.accepted === 3).hmac, await hmacHex(SALT, '2001:db8:a:b::/64'));
+});
+
+test('IPv4-mapped IPv6 shares the IPv4 address\'s counter', async () => {
+  const s = setup();
+  await s.submit(await makeFriend(), {}, { ip: '127.0.0.1' });
+  await s.submit(await makeFriend(), {}, { ip: '::ffff:127.0.0.1' });
+  await s.submit(await makeFriend(), {}, { ip: '::ffff:7f00:1' });
+  assert.equal((await s.submit(await makeFriend(), {}, { ip: '127.0.0.1' })).status, 429);
+  assert.deepEqual(s.db.counters, [{ hmac: await hmacHex(SALT, '127.0.0.1'), day: '2026-11-30', accepted: 3, bad_codes: 0 }]);
 });
 
 test('at most 50 pending requests in total; a slot frees when one is answered', async () => {

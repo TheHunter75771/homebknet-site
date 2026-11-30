@@ -68,7 +68,10 @@ const charClass = (ranges) => new RegExp('[' + ranges.map(([a, b]) => hex(a) + (
 export const TEXT_FORBIDDEN = charClass([
   [0x0000, 0x001f], [0x007f, 0x009f], // C0, DEL, C1
   [0x00ad], [0x034f], [0x061c], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180e],
-  [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2069], // zero-width, line/para separators, bidi
+  // Zero-width space, LRM/RLM, line/para separators, bidi embeddings and overrides, word joiner,
+  // invisible operators, bidi isolates. ZWNJ and ZWJ (0x200c, 0x200d) are allowed: real names and
+  // emoji sequences need them.
+  [0x200b], [0x200e, 0x200f], [0x2028, 0x202e], [0x2060, 0x2069],
   [0x3164], [0xfeff], [0xffa0], [0xfff9, 0xfffb],
 ]);
 
@@ -134,6 +137,37 @@ async function isP256PublicKey(bytes) {
   } catch {
     return false;
   }
+}
+
+// The client a limit applies to. IPv4 as is. IPv6 by its /64: one connection usually holds a whole
+// /64 and can rotate through it freely, so counting single IPv6 addresses would make the limits
+// meaningless. IPv4-mapped IPv6 (::ffff:a.b.c.d) counts as the IPv4 address. Anything unparseable
+// is used as given (it still gets its own counter, and it's only ever HMACed).
+export function clientKey(raw) {
+  const ip = String(raw || '').trim().toLowerCase().replace(/%.*$/, '');
+  if (!ip.includes(':')) return ip;
+  let text = ip.replace(/^\[|\]$/g, '');
+  // A trailing dotted IPv4 part becomes two hex groups.
+  const v4 = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  if (v4) {
+    const o = v4.slice(2).map(Number);
+    if (o.some((n) => n > 255)) return ip;
+    text = v4[1] + ((o[0] << 8) | o[1]).toString(16) + ':' + ((o[2] << 8) | o[3]).toString(16);
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return ip;
+  const part = (h) => (h === '' ? [] : h.split(':'));
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return ip;
+  const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...tail];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return ip;
+  const n = groups.map((g) => parseInt(g, 16));
+  if (n.slice(0, 5).every((x) => x === 0) && n[5] === 0xffff) {
+    return [n[6] >> 8, n[6] & 255, n[7] >> 8, n[7] & 255].join('.');
+  }
+  return n.slice(0, 4).map((x) => x.toString(16)).join(':') + '::/64';
 }
 
 const newId = () => b64urlEncode(crypto.getRandomValues(new Uint8Array(ID_BYTES)));
@@ -244,7 +278,7 @@ async function createRequest(request, env, deps) {
 
   const now = deps.now();
   const day = utcDay(now);
-  const ip = request.headers.get('cf-connecting-ip') || '';
+  const ip = clientKey(request.headers.get('cf-connecting-ip'));
   const hmac = await hmacHex(env.IP_SALT, ip);
   const db = env.DB;
   const limit = () => send(429, { error: 'limit' });

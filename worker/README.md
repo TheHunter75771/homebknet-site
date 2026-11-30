@@ -67,7 +67,7 @@ source (the game PC reporting in), which doesn't exist yet.
 ```bash
 cd worker
 npm test          # node --test, offline; no install needed
-npm run mutate    # breaks 52 guards one at a time and checks the tests catch each one
+npm run mutate    # breaks 55 guards one at a time and checks the tests catch each one
 ```
 
 `fetch`, `connect`, `caches.default` and the D1 database are all faked, so nothing touches the network.
@@ -92,10 +92,15 @@ or newer (wrangler's requirement); the tests alone run on Node 20.
 ```bash
 cd worker
 npm ci                # installs the pinned wrangler from package-lock.json, for deploying only
-npm test
+npm test              # on the committed wrangler.toml (see below)
 npx wrangler login    # opens a browser; sign in to the account that has homebknet.us
 npx wrangler deploy
 ```
+
+Run `npm test` before you paste the real D1 `database_id` into `wrangler.toml` (one-time setup in
+[Account requests](#account-requests)): a config test insists on the committed placeholder, so with
+the real id in place it fails. After that, a deploy is just `npx wrangler deploy`; run the tests on a
+clean checkout (or let CI run them) before it.
 
 `wrangler deploy` uploads the Worker, sets the three vars from `wrangler.toml`, adds the routes
 `homebknet.us/status.json` and `homebknet.us/api/*`, and sets the daily cron. Run `npm run check` first if
@@ -180,14 +185,21 @@ The rules:
 - **Every POST** needs `Content-Type: application/json` (`415`) and a body of at most 4 KB (`413`; the
   declared length is checked before reading, and a body without one is cut off at 4 KB).
 - **Validation** failures are `400 {"error":"invalid","field":"<name>"}`. Name: 1-60 characters, no
-  control, bidi or invisible characters, no `<` or `>`. Username: optional, `a-z 0-9 . _ -`, 2-32 after
+  control, bidi or invisible characters (zero-width joiner and non-joiner are fine: names and emoji
+  need them), no `<` or `>`. Username: optional, `a-z 0-9 . _ -`, 2-32 after
   lowercasing. Contact: optional, up to 100 characters, no control characters. `pubKey` must be a raw
   P-256 public key. `sealed` must be `{"v":1,"epk","iv","ct"}` with base64url values of the C1 sizes, at
   most 2 KB.
 - **House code**: compared trimmed and case-insensitively, in constant time. Wrong: `403 {"error":"code"}`.
 - **Limits** per client per UTC day: 3 stored requests, 10 wrong house codes, then `429 {"error":"limit"}`
   for everything (even the right code). At most 50 pending requests in total, then `429`. The client is
-  `CF-Connecting-IP`, kept only as an HMAC-SHA-256 under `IP_SALT`; the address itself is never stored.
+  `CF-Connecting-IP`: an IPv4 address as is, an IPv6 address by its /64 (one connection can rotate
+  through a whole /64), and IPv4-mapped IPv6 (`::ffff:a.b.c.d`) as the IPv4 address. It is kept only
+  as an HMAC-SHA-256 under `IP_SALT`; the address itself is never stored.
+- **Many IPv4 addresses** (a botnet, a large proxy pool) each get their own 10 guesses. The Worker
+  can't tell them apart from real friends; only a Cloudflare WAF or rate-limiting rule on
+  `homebknet.us/api/requests` can cap that volume. The 50-pending cap bounds the queue either way, and
+  a house code worth guessing should be more than one short word.
 - **Pickup links**: an unknown id and a wrong token get the identical `404`. Only the SHA-256 of the
   token is stored, and the password is stored only as ciphertext that the link alone can open.
 - **Retention**: a daily cron deletes requests answered more than 30 days ago, pending requests older
@@ -199,6 +211,7 @@ The rules:
 
 Signed in with `npx wrangler login` (see [Deploy](#deploy)), from this folder:
 
+0. Run the tests while `wrangler.toml` still has the placeholder id: `npm test`.
 1. Create the database:
 
    ```bash
@@ -207,9 +220,14 @@ Signed in with `npx wrangler login` (see [Deploy](#deploy)), from this folder:
 
    It prints a `database_id`. Paste it over the all-zero placeholder in `wrangler.toml`
    (`[[d1_databases]]`). The id is not a secret, but keep that edit local (don't commit it): this repo
-   is public and the test suite expects the placeholder. `git update-index --skip-worktree wrangler.toml`
-   keeps git from showing it as a change; undo with `--no-skip-worktree` before editing the file for
-   anything else.
+   is public and the test suite expects the placeholder.
+
+   Optional: `git update-index --skip-worktree wrangler.toml` hides the edit from `git status` and
+   `git add`. Side effects: git then ignores *every* local change to that file (a var you edit there
+   won't be committed either), `git stash` doesn't stash it, and a `git pull` or checkout that changes
+   `wrangler.toml` stops with "would be overwritten". Before any of those, run
+   `git update-index --no-skip-worktree wrangler.toml`, put the placeholder back
+   (`git checkout wrangler.toml`), and paste the id in again afterwards.
 2. Create the tables:
 
    ```bash
@@ -227,7 +245,7 @@ Signed in with `npx wrangler login` (see [Deploy](#deploy)), from this folder:
 
    Put the same `ADMIN_TOKEN` in the dashboard's Settings (`requestsToken`). `IP_SALT` is never needed
    anywhere else.
-4. Deploy: `npm test`, then `npx wrangler deploy`.
+4. Deploy: `npx wrangler deploy`.
 
 Check it answered (the API refuses a GET on the public route, which proves it's the Worker):
 
@@ -245,7 +263,7 @@ in a new numbered file in `migrations/`, applied with the same `migrations apply
 1. Add it to the site's `content/games.json` (that's the source of truth).
 2. Add the same `id`, `name` and `address` to `src/games.js`, with `probe: 'minecraft-java'` for a Java
    Edition server or `probe: 'none'` for anything else.
-3. `npm test`, then `npx wrangler deploy`.
+3. `npm test` (on the committed `wrangler.toml`, see [Deploy](#deploy)), then `npx wrangler deploy`.
 
 ## Files
 
