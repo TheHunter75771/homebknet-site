@@ -90,8 +90,11 @@
           showCreds(creds, d.access);
           // Only now, with the login on screen, tell the server it was picked up.
           return new Promise(function (resolve) { setTimeout(resolve, 0); }).then(function () {
+            // A new link opened in that gap: leave this one unacknowledged so it can still be picked up.
+            if (mine !== seq) return null;
             return T.post('/api/requests/ack', auth);
           }).then(function (ack) {
+            if (!ack) return 'stale';
             if (ack.status === 204) T.forgetTicket(f);
             return 'approved';
           });

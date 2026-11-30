@@ -486,3 +486,37 @@ test('ticket: a new link in the same tab shows the new ticket, and a late answer
   assert.equal(p.q('#tk').getAttribute('data-state'), 'approved');
   assert.equal(p.q('#tk-pass').textContent, PAYLOAD.password);
 });
+
+test('ticket: no ack when a new link opens between showing the login and acknowledging it', async (t) => {
+  const T = core();
+  const a = await newTicket(T);
+  const b = await newTicket(T, 'BBECAwQFBgcICQoLDA0ODw');
+  const fa = T.encodeFragment(a.ticket);
+  const fb = T.encodeFragment(b.ticket);
+  const api = async (url, body) => {
+    if (url === '/api/requests/ack') return { status: 204 };
+    if (body.id === a.ticket.id) return { status: 200, data: { state: 'approved', sealed: await seal(a.k.pubKey, a.ticket.id, PAYLOAD) } };
+    return { status: 200, data: { state: 'pending' } };
+  };
+  let first = null;
+  // The moment A's login is written to the page (a microtask, before the setTimeout(0) that leads to
+  // the ack), switch the tab to link B.
+  const onWindow = (w) => {
+    w.addEventListener('DOMContentLoaded', () => {
+      new w.MutationObserver(() => {
+        if (first || !w.document.querySelector('#tk-pass').textContent) return;
+        first = w.HBKTicketPage.last;
+        w.history.replaceState(null, '', `#${fb}`);
+        w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+      }).observe(w.document.querySelector('#tk-pass'), { childList: true });
+    });
+  };
+  const p = await load(t, 'ticket', { api, hash: `#${fa}`, onWindow });
+  for (let i = 0; i < 100 && !first; i++) await tick(10);
+  assert.ok(first, 'the switch happened right after the login was shown');
+  assert.equal(await first, 'stale');
+  assert.equal(await p.w.HBKTicketPage.last, 'pending');
+  assert.ok(!p.calls.some((c) => c.url === '/api/requests/ack'), 'A was never acknowledged');
+  assert.deepEqual(p.calls.map((c) => c.body.id), [a.ticket.id, b.ticket.id]);
+  assert.equal(p.q('#tk-creds').hidden, true, 'A\'s login is no longer on screen');
+});
