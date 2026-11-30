@@ -78,7 +78,7 @@ test('the normal scenario matches the normal fixture value for value, apart from
 
 // ---- the site's status.js, in jsdom ---------------------------------------------------------
 
-let out, html, script;
+let out, html, script, css;
 before(async () => {
   if (!JSDOM) return;
   out = await mkdtemp(path.join(tmpdir(), 'hb-worker-site-'));
@@ -90,7 +90,29 @@ before(async () => {
   html = await readFile(path.join(out, 'index.html'), 'utf8');
   const js = (await readdir(path.join(out, 'assets'))).find((f) => /^status\.[0-9a-f]{10}\.js$/.test(f));
   script = await readFile(path.join(out, 'assets', js), 'utf8');
+  const sheet = (await readdir(path.join(out, 'assets'))).find((f) => /^site\.[0-9a-f]{10}\.css$/.test(f));
+  css = await readFile(path.join(out, 'assets', sheet), 'utf8');
 });
+
+// What a bulb looks like, read from the site's own stylesheet: jsdom doesn't load linked CSS and
+// can't resolve var(), so the shipped CSS is put into the page and each bulb is checked against
+// its rules. The base .bulb rule is dashed; a matching rule that sets a background lights it; one
+// that sets a solid border outlines it. Later rules win (they have equal specificity).
+function bulbLook(w, bulb) {
+  assert.ok(bulb, 'the row has a bulb');
+  let look = null;
+  for (const rule of w.document.querySelector('style[data-test-css]').sheet.cssRules) {
+    if (!rule.selectorText || !rule.selectorText.includes('.bulb') || !bulb.matches(rule.selectorText)) continue;
+    const text = rule.style.cssText;
+    if (rule.selectorText === '.bulb') {
+      assert.match(text, /\bdashed\b/, 'the base bulb is dashed');
+      look = 'dashed';
+    }
+    if (/(^|;\s*)background(-color)?\s*:/.test(text)) look = 'lit';
+    if (/border-style:\s*solid/.test(text)) look = 'outlined';
+  }
+  return look;
+}
 after(() => (out ? rm(out, { recursive: true, force: true }) : undefined));
 
 // Loads the built page with fetch('/status.json') answered by the Worker's real Response,
@@ -100,6 +122,10 @@ async function withPage(respond, check) {
   const dom = new JSDOM(html, { url: 'https://homebknet.us/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   try {
+    const style = w.document.createElement('style');
+    style.setAttribute('data-test-css', '');
+    style.textContent = css;
+    w.document.head.appendChild(style);
     const requested = [];
     w.fetch = async (url, init) => {
       requested.push({ url, cache: init && init.cache });
@@ -111,8 +137,23 @@ async function withPage(respond, check) {
     const rendered = () => requested.length > 0 && !/Checking/.test(q('#now-updated').textContent);
     for (let i = 0; i < 300 && !rendered(); i++) await new Promise((r) => setTimeout(r, 10));
     assert.ok(rendered(), 'status.js fetched and rendered');
-    const chip = (sel) => { const c = q(sel); return { state: c.getAttribute('data-state'), word: c.querySelector('.chip-word').textContent }; };
-    await check({ q, chip, requested });
+    const must = (sel) => { const el = q(sel); assert.ok(el, `the page has ${sel}`); return el; };
+    // One service on the sign: its state, its word and its bulb.
+    const row = (sel) => {
+      const el = must(`.sign-row${sel}`);
+      return { state: el.getAttribute('data-state'), word: el.querySelector('[data-word]').textContent, bulb: bulbLook(w, el.querySelector('.bulb')) };
+    };
+    // One game ticket's stub: state, word, detail and bulb.
+    const ticket = (id) => {
+      const el = must(`article.ticket[data-game="${id}"]`);
+      return {
+        state: el.getAttribute('data-state'),
+        word: el.querySelector('[data-word]').textContent,
+        detail: el.querySelector('[data-detail]').textContent,
+        bulb: bulbLook(w, el.querySelector('.bulb')),
+      };
+    };
+    await check({ q, must, row, ticket, requested });
   } finally {
     w.close();
   }
@@ -121,41 +162,42 @@ async function withPage(respond, check) {
 test('status.js renders the Worker\'s normal night', { skip: NO_JSDOM }, async () => {
   await withPage(() => workerResponse('normal'), async (p) => {
     assert.deepEqual(p.requested, [{ url: '/status.json', cache: 'no-store' }]);
-    assert.deepEqual(p.chip('[data-svc-chip="watch"]'), { state: 'online', word: 'Watch: Online' });
-    assert.equal(p.q('.now-row[data-svc="watch"] [data-detail]').textContent, 'Movies and shows');
-    const mc = p.q('article[data-game="mc-hardcore"]');
-    assert.equal(mc.querySelector('[data-chip]').getAttribute('data-state'), 'online');
-    assert.equal(mc.querySelector('[data-well-text]').textContent, '2 of 20 playing');
-    assert.equal(mc.querySelector('[data-meter]').hidden, false);
-    assert.equal(mc.querySelector('[data-meter-fill]').style.width, '10%');
-    assert.deepEqual(p.chip('article[data-game="zomboid"] [data-chip]'), { state: 'unknown', word: 'Unknown' });
-    assert.equal(p.q('article[data-game="zomboid"] [data-well-text]').textContent, 'Can’t check this one right now. It might still be running.');
-    assert.equal(p.q('#now-updated').textContent, 'Updated just now');
-    assert.equal(p.q('#now-na').hidden, true);
-    assert.equal(p.q('#watch-alert').hidden, true);
-    assert.equal(p.q('#notice').hidden, true);
+    assert.deepEqual(p.row('[data-svc="watch"]'), { state: 'online', word: 'Open now', bulb: 'lit' });
+    assert.equal(p.must('#sign').getAttribute('data-watch'), 'online');
+    assert.deepEqual(p.row('[data-game="mc-hardcore"]'), { state: 'online', word: '2 of 20 playing', bulb: 'lit' });
+    assert.deepEqual(p.ticket('mc-hardcore'), { state: 'online', word: 'Online', detail: '2 of 20', bulb: 'lit' });
+    // The Worker says unknown (UDP can't be checked); the page marks Zomboid as having no live check.
+    assert.deepEqual(p.row('[data-game="zomboid"]'), { state: 'nocheck', word: 'No live check · just try joining', bulb: 'dashed' });
+    assert.deepEqual(p.ticket('zomboid'), { state: 'nocheck', word: 'No live check', detail: 'Just try joining', bulb: 'dashed' });
+    assert.equal(p.q('#now-updated').textContent, 'Live, updated just now');
+    assert.equal(p.must('#now-na').hidden, true);
+    assert.equal(p.must('#hero-down').hidden, true);
+    assert.equal(p.must('#notice').hidden, true);
   });
 });
 
 test('status.js renders the Worker\'s bad night: Watch down, Minecraft asleep', { skip: NO_JSDOM }, async () => {
   await withPage(() => workerResponse('badnight'), async (p) => {
-    assert.deepEqual(p.chip('[data-svc-chip="watch"]'), { state: 'offline', word: 'Watch: Offline' });
-    assert.equal(p.q('#watch-alert').hidden, false);
-    assert.equal(p.q('#hero-down').hidden, false);
-    assert.deepEqual(p.chip('article[data-game="mc-hardcore"] [data-chip]'), { state: 'asleep', word: 'Asleep' });
-    assert.equal(p.q('article[data-game="mc-hardcore"] [data-well-text]').textContent, `Asleep. Ask ${OWNER} to start it.`);
-    assert.equal(p.q('article[data-game="mc-hardcore"] [data-meter]').hidden, true);
+    assert.deepEqual(p.row('[data-svc="watch"]'), { state: 'offline', word: 'Offline', bulb: 'outlined' });
+    assert.equal(p.must('#sign').getAttribute('data-watch'), 'offline');
+    assert.equal(p.must('#hero-down').hidden, false);
+    assert.deepEqual(p.row('[data-game="mc-hardcore"]'), { state: 'asleep', word: 'Asleep', bulb: 'outlined' });
+    assert.deepEqual(p.ticket('mc-hardcore'), { state: 'asleep', word: 'Asleep', detail: `Ask ${OWNER} to start it`, bulb: 'outlined' });
+    assert.ok(!/of 20/.test(p.must('#sign').textContent), 'no player count while asleep');
+    assert.equal(p.q('#now-updated').textContent, 'Live, updated just now');
+    assert.equal(p.must('#now-na').hidden, true);
   });
 });
 
 test('status.js shows the Worker\'s notice, and hides the count it can\'t trust', { skip: NO_JSDOM }, async () => {
   await withPage(() => workerResponse('maintenance'), async (p) => {
-    assert.equal(p.q('#notice').hidden, false);
+    assert.equal(p.must('#notice').hidden, false);
     assert.equal(p.q('#notice').getAttribute('data-level'), 'info');
-    assert.equal(p.q('#notice-text').textContent, 'Planned maintenance tonight, 11 pm to midnight.');
-    const mc = p.q('article[data-game="mc-hardcore"]');
-    assert.equal(mc.querySelector('[data-well-text]').textContent, 'Online and ready');
-    assert.equal(mc.querySelector('[data-meter]').hidden, true);
+    assert.equal(p.must('#notice-text').textContent, 'Planned maintenance tonight, 11 pm to midnight.');
+    // players.online is missing, so the Worker sends players: null and the page shows no count.
+    assert.deepEqual(p.row('[data-game="mc-hardcore"]'), { state: 'online', word: 'Online', bulb: 'lit' });
+    assert.deepEqual(p.ticket('mc-hardcore'), { state: 'online', word: 'Online', detail: 'Ready to join', bulb: 'lit' });
+    assert.ok(!/\bof 20\b|null|undefined|NaN/.test(p.must('#sign').textContent + p.must('article.ticket[data-game="mc-hardcore"]').textContent));
   });
 });
 
@@ -173,7 +215,14 @@ test('status.js shows a notice with &, < and > as literal text, never as markup'
 test('status.js treats the Worker\'s last-resort 503 as unavailable', { skip: NO_JSDOM }, async (t) => {
   t.mock.method(console, 'error', () => {});
   await withPage(() => workerResponse('normal', () => { throw new Error('x'); }), async (p) => {
-    for (const sel of ['[data-svc-chip="watch"]', 'article[data-game="mc-hardcore"] [data-chip]']) assert.equal(p.chip(sel).state, 'na');
+    assert.deepEqual(p.row('[data-svc="watch"]'), { state: 'na', word: 'Status unavailable', bulb: 'dashed' });
+    assert.equal(p.must('#sign').getAttribute('data-watch'), 'na');
+    assert.deepEqual(p.row('[data-game="mc-hardcore"]'), { state: 'na', word: 'Status unavailable', bulb: 'dashed' });
+    assert.deepEqual(p.ticket('mc-hardcore'), { state: 'na', word: 'No status', detail: 'Live status unavailable', bulb: 'dashed' });
+    assert.deepEqual(p.row('[data-game="zomboid"]'), { state: 'nocheck', word: 'No live check · just try joining', bulb: 'dashed' });
     assert.equal(p.q('#now-updated').textContent, 'Live status couldn’t load');
+    assert.equal(p.must('#now-na').hidden, false);
+    assert.equal(p.must('#hero-down').hidden, true, 'unavailable is not "down"');
+    assert.equal(p.must('#notice').hidden, true);
   });
 });
