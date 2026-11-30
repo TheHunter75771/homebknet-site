@@ -1,21 +1,30 @@
 # homebknet.us homepage
 
-The public front door: how to watch, how to join a game server, and whether it's up.
-This is a static site for Cloudflare Pages. It works fully without JavaScript; `status.js` only fills in live status.
+The public front door: how to watch, how to join a game server, and whether it's up, plus a page to
+ask for a streaming account (`/request`) and a page to pick up the login (`/ticket`).
+This is a static site for Cloudflare Pages. The homepage works fully without JavaScript; `status.js` only
+fills in live status. The request and pickup pages need JavaScript (they say so when it is off), because
+the browser makes the keys that keep the login private.
 
 ## Layout
 
 ```
 build.mjs              builds dist/ (no dependencies, Node 20+); --sample-status builds preview/
 content/games.json     game server cards; add a server here, no redesign needed
-src/index.html         page template
-src/assets/site.css    all styles (no inline styles, so the CSP stays strict)
-src/assets/status.js   live status, copy buttons, notice banner
-src/assets/fonts/      Inter variable, Latin subset, plus its licence (OFL)
+src/index.html         homepage template (style B, "Marquee")
+src/request.html       /request: the account request form
+src/ticket.html        /ticket: the private pickup page
+src/assets/site.css    all styles for all pages (no inline styles, so the CSP stays strict)
+src/assets/copy.js     copy buttons, shared by every page
+src/assets/status.js   homepage: live status on the sign and the game tickets, notice banner
+src/assets/ticket-core.js  /request and /ticket: keys, pickup link, unsealing, API calls (no DOM)
+src/assets/request.js  /request page logic
+src/assets/ticket.js   /ticket page logic
+src/assets/fonts/      Big Shoulders Display variable, Latin subset, plus its licence (OFL)
 src/_headers           CSP and caching for Cloudflare Pages
 src/*.png, *.ico, *.svg  favicon, iPhone icon, social preview image
 fixtures/              sample status.json files for local preview and tests
-tools/                 dev only: tests and the image generator
+tools/                 dev only: tests, the preview server, the image generator and its Inter font
 .github/workflows/     CI: tests, a clean build, and a gitleaks scan of the full history
 LICENSE                MIT, for the code (the font has its own licence, see below)
 ```
@@ -40,6 +49,9 @@ the Tailscale address ranges, private and LAN addresses and host names, and any 
 including single-label ones like `server:8096`, IPv4 or IPv6) whose port isn't one of the game ports
 in `content/games.json`. Times like `10:30` and ratios like `16:9` are fine.
 
+Cloudflare Pages serves `request.html` at `/request` and `ticket.html` at `/ticket`. The build reports
+the size of each page (HTML, CSS, scripts, font, favicon) against the 100 KB budget.
+
 The build writes into a hidden temp folder next to `dist/` and renames it to `dist/` only after every
 check passes. If anything fails, or the build is interrupted, the temp folder is removed **and so is
 any previous `dist/`**. After a failed build there is no `dist/` at all, so an older build can't be
@@ -57,11 +69,18 @@ empty folder is fine.
 
 ```bash
 cd ~/homebknet-site
-OWNER_FIRST_NAME='Name' CONTACT_EMAIL='alias@example.com' npm run preview
+OWNER_FIRST_NAME='Name' CONTACT_EMAIL='alias@example.com' node build.mjs --sample-status=normal
+node tools/serve.mjs preview --port 8788 --fake-api
 # open http://localhost:8788
 ```
 
-`npm run preview` builds with `--sample-status=normal` and serves the result. A sample build writes to
+`tools/serve.mjs` serves the folder the way Pages does (`/request`, `/ticket`, and the headers from
+`_headers`, so the CSP is enforced locally). `--fake-api` answers the request API from memory: the house
+code is `letmein` (the code `limit` answers "try tomorrow"), and `/__fake` lists requests with links to
+approve or deny them. Approving seals a made-up login exactly as the home server will. None of this is
+deployed. (`npm run preview` still uses Python's server, which can't serve `/request` or `/ticket`.)
+
+`--sample-status=normal` builds with a sample status. A sample build writes to
 `preview/` (git-ignored) with a fake `status.json`, and it never writes to `dist/`, so the sample can't
 be deployed. Other samples: `--sample-status=badnight`, `--sample-status=maintenance`. To see the
 "Status unavailable" state (what visitors without JavaScript get), build without the flag and serve
@@ -106,16 +125,20 @@ Nothing in `dist/` provides that file in production; the Cloudflare Worker does.
 
 ## Adding a game server
 
-Add an object to `content/games.json` with an `id`, `name`, `address` and optional `game`,
-`version`, `mods` and `rules`, then give the Worker's `games` list an entry with the same `id`.
-Fields left as `null` are simply left out of the card.
+Add an object to `content/games.json` with an `id`, `name`, `address` and optional `short` (a shorter
+name for the sign on phones), `summary` (one line under the name; otherwise built from `game`,
+`version` and `mods`), `rules` and `liveCheck`. Set `"liveCheck": false` for a server the Worker can't
+check (Project Zomboid talks UDP only): the page then says "No live check · just try joining" instead of
+"Unknown". Then give the Worker's `games` list an entry with the same `id`. Fields left as `null` are
+simply left out of the card.
 
 ## Tests and images (dev only)
 
 ```bash
 cd ~/homebknet-site/tools
-npm ci                                    # installs exactly what package-lock.json pins
-npm test                                  # build and privacy-guard checks, then status.js in jsdom
+npm ci                                    # jsdom 30 needs Node 22 or newer                                    # installs exactly what package-lock.json pins
+npm test                                  # build and privacy-guard checks, status.js in jsdom, and the
+                                          # request and ticket pages (crypto round trip, every API answer)
 pip install --user fonttools brotli
 python3 font-instances.py && npm run images   # only after changing the mark or the social image
 ```
@@ -125,5 +148,7 @@ to `main`, plus a gitleaks scan of the full git history.
 
 ## Licence
 
-The code is under the MIT licence (`LICENSE`). The Inter font is under the SIL Open Font License 1.1;
-its licence is in `src/assets/fonts/OFL.txt` and is shipped next to the font in `dist/`.
+The code is under the MIT licence (`LICENSE`). Big Shoulders Display is under the SIL Open Font License
+1.1; its licence is in `src/assets/fonts/OFL-big-shoulders.txt` and is shipped next to the font in
+`dist/`. Body text and addresses use the system fonts. Inter (also OFL, `tools/fonts/OFL-inter.txt`) is
+only used to draw the social preview image and is not shipped.

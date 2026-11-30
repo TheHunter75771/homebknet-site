@@ -19,7 +19,7 @@ const OWNER = 'Testname';
 const ENV = { ...process.env, OWNER_FIRST_NAME: OWNER, CONTACT_EMAIL: 'hello@example.com', OUTPOST_URL: '', PORTFOLIO_URL: '' };
 delete ENV.OUT_DIR;
 
-let work, out, html, script;
+let work, out, html, script, copyScript;
 let serial = 0;
 
 // Every build in this file writes under one temp folder that is removed at the end, never to ROOT/dist.
@@ -80,8 +80,10 @@ before(async () => {
   const res = build(ENV, out);
   assert.equal(res.status, 0, res.stderr);
   html = await readFile(path.join(out, 'index.html'), 'utf8');
-  const js = (await readdir(path.join(out, 'assets'))).find((f) => /^status\.[0-9a-f]{10}\.js$/.test(f));
-  script = await readFile(path.join(out, 'assets', js), 'utf8');
+  const assets = await readdir(path.join(out, 'assets'));
+  const js = (name) => readFile(path.join(out, 'assets', assets.find((f) => new RegExp(`^${name}\\.[0-9a-f]{10}\\.js$`).test(f))), 'utf8');
+  script = await js('status');
+  copyScript = await js('copy');
 });
 after(() => rm(work, { recursive: true, force: true }));
 
@@ -92,7 +94,7 @@ const fixture = async (name) => {
 };
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-// Loads the page, optionally with a fetch result and a clipboard, and runs status.js.
+// Loads the homepage, optionally with a fetch result and a clipboard, and runs copy.js and status.js.
 // The window is closed by the test's after hook, so a failed assertion can't leave status.js's
 // 60-second poll running and keep the process alive.
 async function page(t, { status, fetchError = false, httpStatus = 200, clipboard = null, runJs = true } = {}) {
@@ -105,38 +107,52 @@ async function page(t, { status, fetchError = false, httpStatus = 200, clipboard
   };
   Object.defineProperty(w, 'isSecureContext', { value: true, configurable: true });
   if (clipboard) Object.defineProperty(w.navigator, 'clipboard', { value: clipboard, configurable: true });
-  if (runJs) { w.eval(script); await tick(); }
+  if (runJs) { w.eval(copyScript); w.eval(script); await tick(); }
   const d = w.document;
   const q = (s) => d.querySelector(s);
-  const chipOf = (sel) => { const c = q(sel); return { state: c.getAttribute('data-state'), word: c.querySelector('.chip-word').textContent, icon: c.querySelector('use').getAttribute('href') }; };
-  return { dom, w, d, q, chipOf };
+  // A row or ticket: its state, and the words shown next to the bulb.
+  const st = (sel) => {
+    const e = q(sel);
+    const detail = e.querySelector('[data-detail]');
+    return { state: e.getAttribute('data-state'), word: e.querySelector('[data-word]').textContent, ...(detail ? { detail: detail.textContent } : {}) };
+  };
+  return { dom, w, d, q, st };
 }
+const WATCH = '.sign-row[data-svc="watch"]';
+const row = (id) => `.sign-row[data-game="${id}"]`;
+const card = (id) => `article.ticket[data-game="${id}"]`;
 
 test('without JavaScript the page is complete and honest', async (t) => {
   const p = await page(t, { runJs: false });
-  const chips = [...p.d.querySelectorAll('[data-chip]')];
-  assert.ok(chips.length >= 6);
-  for (const c of chips) {
-    assert.equal(c.getAttribute('data-state'), 'na');
-    assert.match(c.textContent, /Status unavailable/);
-  }
+  assert.deepEqual(p.st(WATCH), { state: 'na', word: 'Status unavailable' });
+  assert.deepEqual(p.st(row('mc-hardcore')), { state: 'na', word: 'Status unavailable' });
+  assert.deepEqual(p.st(card('mc-hardcore')), { state: 'na', word: 'No status', detail: 'Live status unavailable' });
+  // Zomboid has no live check at all, and says so even without JavaScript.
+  assert.deepEqual(p.st(row('zomboid')), { state: 'nocheck', word: 'No live check · just try joining' });
+  assert.deepEqual(p.st(card('zomboid')), { state: 'nocheck', word: 'No live check', detail: 'Just try joining' });
+  // Every bulb has a word next to it.
+  for (const b of p.d.querySelectorAll('.bulb')) assert.ok(b.parentElement.querySelector('[data-word]').textContent.trim());
   for (const b of p.d.querySelectorAll('[data-copy]')) assert.equal(b.hidden, true, 'copy buttons need JS');
   assert.equal(p.q('#notice').hidden, true);
   assert.equal(p.q('#now-na').hidden, false);
   // Every link to one of our own hosts is exactly the Watch origin (so not, say,
   // https://watch.homebknet.us.evil.example), and the addresses to type in are exact too.
   const own = [...p.d.querySelectorAll('a[href]')].filter((a) => /homebknet/i.test(a.getAttribute('href')));
-  assert.deepEqual(own.map((a) => a.getAttribute('href')), Array(3).fill('https://watch.homebknet.us'));
-  assert.deepEqual(own.map((a) => new URL(a.href).host), Array(3).fill('watch.homebknet.us'));
-  assert.equal(p.q('.cta-row .btn-primary').getAttribute('href'), 'https://watch.homebknet.us');
-  assert.equal(p.q('.browser-row a').getAttribute('href'), 'https://watch.homebknet.us');
-  assert.equal(p.q('.copy-watch [data-copy-value]').textContent, 'https://watch.homebknet.us/watch');
-  assert.deepEqual([...p.d.querySelectorAll('article.game [data-copy-value]')].map((c) => c.textContent),
+  assert.deepEqual(own.map((a) => a.getAttribute('href')), Array(2).fill('https://watch.homebknet.us'));
+  assert.deepEqual(own.map((a) => new URL(a.href).host), Array(2).fill('watch.homebknet.us'));
+  assert.equal(p.q('.cta-row .btn-gold').getAttribute('href'), 'https://watch.homebknet.us');
+  assert.equal(p.q('.steps .step:first-child .step-link').getAttribute('href'), '/request', 'step 1 links to the request page');
+  assert.equal(p.q('.addr-watch [data-copy-value]').textContent, 'https://watch.homebknet.us/watch');
+  assert.deepEqual([...p.d.querySelectorAll('article.ticket [data-copy-value]')].map((c) => c.textContent),
     ['game.homebknet.us:25565', 'game.homebknet.us:16261']);
-  assert.ok(html.includes(`Ask ${OWNER}.`));
+  // The official app pages are still linked.
+  assert.equal(p.d.querySelectorAll('.platforms a').length, 6);
+  assert.ok(html.includes(`ask ${OWNER} to start it`));
+  assert.ok(html.includes('No tracking. No cookies.'));
   assert.ok(!/\{\{|<!-- @/.test(html), 'no placeholders left');
   assert.ok(!html.includes('style='), 'no inline styles, the CSP forbids them');
   assert.ok(!/<script(?![^>]*\bsrc=)/.test(html), 'no inline scripts');
+  assert.ok(!/\b(he|she|him|her|his|hers)\b/i.test(p.d.body.textContent), 'the owner is named, never he or she');
 });
 
 test('optional slots are left out when their URL is unset', () => {
@@ -146,47 +162,46 @@ test('optional slots are left out when their URL is unset', () => {
 
 test('normal night', async (t) => {
   const p = await page(t, { status: await fixture('normal') });
-  assert.deepEqual(p.chipOf('.now-row[data-svc="watch"] [data-chip]'), { state: 'online', word: 'Online', icon: '#i-ok' });
-  assert.equal(p.chipOf('[data-svc-chip="watch"]').word, 'Watch: Online');
-  assert.equal(p.q('.now-row[data-svc="watch"] [data-detail]').textContent, 'Movies and shows');
-  const mc = p.q('article[data-game="mc-hardcore"]');
-  assert.equal(mc.querySelector('[data-chip]').getAttribute('data-state'), 'online');
-  assert.equal(mc.querySelector('[data-well-text]').textContent, '2 of 20 playing');
-  assert.equal(mc.querySelector('[data-meter]').hidden, false);
-  assert.equal(mc.querySelector('[data-meter-fill]').style.width, '10%');
-  const pz = p.q('article[data-game="zomboid"]');
-  assert.deepEqual(p.chipOf('article[data-game="zomboid"] [data-chip]'), { state: 'asleep', word: 'Asleep', icon: '#i-sleep' });
-  assert.equal(pz.querySelector('[data-well-text]').textContent, `Asleep. Ask ${OWNER} to start it.`);
-  assert.equal(p.q('.now-row[data-game="zomboid"] [data-detail]').textContent, `Ask ${OWNER} to start it`);
-  assert.equal(p.q('#now-updated').textContent, 'Updated 3 min ago');
+  assert.deepEqual(p.st(WATCH), { state: 'online', word: 'Open now' });
+  assert.deepEqual(p.st(row('mc-hardcore')), { state: 'online', word: '2 of 20 playing' });
+  assert.deepEqual(p.st(card('mc-hardcore')), { state: 'online', word: 'Online', detail: '2 of 20' });
+  // The Worker reports Zomboid offline here; with no live check that is not news, so it stays honest.
+  assert.deepEqual(p.st(row('zomboid')), { state: 'nocheck', word: 'No live check · just try joining' });
+  assert.deepEqual(p.st(card('zomboid')), { state: 'nocheck', word: 'No live check', detail: 'Just try joining' });
+  assert.equal(p.q('#now-updated').textContent, 'Live, updated 3 min ago');
   assert.equal(p.q('#now-na').hidden, true);
-  assert.equal(p.q('#watch-alert').hidden, true);
   assert.equal(p.q('#hero-down').hidden, true);
-  assert.equal(p.q('#now').getAttribute('data-watch'), 'online');
+  assert.equal(p.q('#sign').getAttribute('data-watch'), 'online');
+});
+
+test('an offline game with a live check is asleep, with what to do', async (t) => {
+  const s = await fixture('normal');
+  s.games[0] = { ...s.games[0], state: 'offline', players: null, maxPlayers: null };
+  const p = await page(t, { status: s });
+  assert.deepEqual(p.st(row('mc-hardcore')), { state: 'asleep', word: 'Asleep' });
+  assert.deepEqual(p.st(card('mc-hardcore')), { state: 'asleep', word: 'Asleep', detail: `Ask ${OWNER} to start it` });
 });
 
 test('bad night: Watch offline, games unknown', async (t) => {
   const p = await page(t, { status: await fixture('badnight') });
-  assert.deepEqual(p.chipOf('.now-row[data-svc="watch"] [data-chip]'), { state: 'offline', word: 'Offline', icon: '#i-fail' });
-  assert.equal(p.q('#watch-alert').hidden, false);
+  assert.deepEqual(p.st(WATCH), { state: 'offline', word: 'Offline' });
   assert.equal(p.q('#hero-down').hidden, false);
-  assert.match(p.q('#watch-alert').textContent, new RegExp(`text ${OWNER}`));
-  for (const id of ['mc-hardcore', 'zomboid']) {
-    assert.equal(p.chipOf(`article[data-game="${id}"] [data-chip]`).state, 'unknown');
-    assert.equal(p.q(`.now-row[data-game="${id}"] [data-detail]`).textContent, 'Can’t check right now');
-  }
+  assert.deepEqual(p.st(card('mc-hardcore')), { state: 'unknown', word: 'Unknown', detail: 'Can’t check right now' });
+  assert.equal(p.st(row('zomboid')).state, 'nocheck', 'never "Unknown" for Zomboid');
 });
 
 test('status unavailable when the fetch fails', async (t) => {
   const p = await page(t, { fetchError: true });
-  for (const c of p.d.querySelectorAll('[data-chip]')) assert.equal(c.getAttribute('data-state'), 'na');
+  assert.equal(p.st(WATCH).state, 'na');
+  assert.equal(p.st(card('mc-hardcore')).state, 'na');
+  assert.equal(p.st(card('zomboid')).state, 'nocheck');
   assert.equal(p.q('#now-updated').textContent, 'Live status couldn’t load');
   assert.equal(p.q('#now-na').hidden, false);
 });
 
 test('status unavailable on an HTTP error', async (t) => {
   const p = await page(t, { status: {}, httpStatus: 503 });
-  assert.equal(p.chipOf('[data-svc-chip="watch"]').state, 'na');
+  assert.equal(p.st(WATCH).state, 'na');
 });
 
 test('maintenance banner shows, then dismisses', async (t) => {
@@ -195,17 +210,16 @@ test('maintenance banner shows, then dismisses', async (t) => {
   assert.equal(n.hidden, false);
   assert.equal(n.getAttribute('data-level'), 'info');
   assert.equal(p.q('#notice-text').textContent, 'Planned maintenance tonight, 11 pm to midnight.');
-  assert.deepEqual(p.chipOf('article[data-game="mc-hardcore"] [data-chip]'), { state: 'starting', word: 'Starting', icon: '#i-start' });
+  assert.deepEqual(p.st(row('mc-hardcore')), { state: 'starting', word: 'Starting' });
   p.q('#notice-x').click();
   assert.equal(n.hidden, true);
 });
 
-test('warn notice uses the warning icon', async (t) => {
+test('warn notice is marked as a warning', async (t) => {
   const s = await fixture('normal');
   s.notice = { text: 'Streaming is paused while a drive is checked.', level: 'warn' };
   const p = await page(t, { status: s });
   assert.equal(p.q('#notice').getAttribute('data-level'), 'warn');
-  assert.equal(p.q('#notice .notice-ic use').getAttribute('href'), '#i-warn');
 });
 
 test('markup in the notice is shown as text, never parsed', async (t) => {
@@ -224,24 +238,24 @@ test('markup in the notice is shown as text, never parsed', async (t) => {
 
 test('malformed data degrades to unknown, not a crash', async (t) => {
   const p = await page(t, { status: { updated: 'not a date', watch: 'nope', games: 'nope', notice: 42 } });
-  assert.equal(p.chipOf('[data-svc-chip="watch"]').state, 'unknown');
-  assert.equal(p.chipOf('article[data-game="zomboid"] [data-chip]').state, 'unknown');
-  assert.equal(p.q('#now-updated').textContent, 'Live status');
+  assert.equal(p.st(WATCH).state, 'unknown');
+  assert.equal(p.st(card('mc-hardcore')).state, 'unknown');
+  assert.equal(p.q('#now-updated').textContent, 'Live');
   assert.equal(p.q('#notice').hidden, true);
 });
 
 test('a game missing from the data shows unknown', async (t) => {
   const s = await fixture('normal');
-  s.games = s.games.filter((g) => g.id !== 'zomboid');
+  s.games = s.games.filter((g) => g.id !== 'mc-hardcore');
   const p = await page(t, { status: s });
-  assert.equal(p.chipOf('article[data-game="zomboid"] [data-chip]').state, 'unknown');
-  assert.equal(p.chipOf('article[data-game="mc-hardcore"] [data-chip]').state, 'online');
+  assert.equal(p.st(card('mc-hardcore')).state, 'unknown');
+  assert.equal(p.st(WATCH).state, 'online');
 });
 
 test('copy button appears with a clipboard and confirms', async (t) => {
   const written = [];
   const p = await page(t, { status: await fixture('normal'), clipboard: { writeText: async (text) => { written.push(text); } } });
-  const btn = p.q('article[data-game="mc-hardcore"] [data-copy]');
+  const btn = p.q(`${card('mc-hardcore')} [data-copy]`);
   assert.equal(btn.hidden, false);
   btn.click();
   await tick();
@@ -252,7 +266,7 @@ test('copy button appears with a clipboard and confirms', async (t) => {
 
 test('copy falls back to selecting the address', async (t) => {
   const p = await page(t, { status: await fixture('normal'), clipboard: { writeText: async () => { throw new Error('denied'); } } });
-  const btn = p.q('.copy-watch [data-copy]');
+  const btn = p.q('.addr-watch [data-copy]');
   btn.click();
   await tick();
   assert.equal(btn.getAttribute('data-copied'), 'selected');
@@ -262,6 +276,38 @@ test('copy falls back to selecting the address', async (t) => {
 test('copy buttons stay hidden without a clipboard', async (t) => {
   const p = await page(t, { status: await fixture('normal') });
   for (const b of p.d.querySelectorAll('[data-copy]')) assert.equal(b.hidden, true);
+});
+
+test('the build ships all three pages, the font and its licence, and no Inter', async () => {
+  for (const f of ['index.html', 'request.html', 'ticket.html', 'assets/fonts/big-shoulders-display-2.002-latin-wght.woff2', 'assets/fonts/OFL-big-shoulders.txt']) {
+    assert.ok(existsSync(path.join(out, f)), f);
+  }
+  assert.deepEqual((await readdir(path.join(out, 'assets', 'fonts'))).filter((f) => /inter/i.test(f)), []);
+  for (const name of ['request.html', 'ticket.html']) {
+    const page = await readFile(path.join(out, name), 'utf8');
+    assert.ok(!/\{\{|<!-- @/.test(page), `${name}: no placeholders left`);
+    assert.ok(!page.includes('style='), `${name}: no inline styles`);
+    assert.ok(!/<script(?![^>]*\bsrc=)/.test(page), `${name}: no inline scripts`);
+    assert.ok(page.includes(`data-owner="${OWNER}"`), `${name}: owner from the environment`);
+    assert.ok(!/\b(he|she|him|her|his|hers)\b/i.test(page.replace(/<[^>]+>/g, ' ')), `${name}: never he or she`);
+  }
+});
+
+test('_headers: strict CSP for every page, and no-referrer, no-store on /ticket', async () => {
+  const text = await readFile(path.join(out, '_headers'), 'utf8');
+  const blocks = {};
+  let cur;
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (!/^\s/.test(line)) blocks[cur = line.trim()] = {};
+    else { const [k, ...v] = line.trim().split(':'); blocks[cur][k] = v.join(':').trim(); }
+  }
+  const csp = blocks['/*']['Content-Security-Policy'];
+  for (const d of ["script-src 'self'", "style-src 'self'", "connect-src 'self'", "default-src 'none'", "form-action 'none'"]) assert.ok(csp.includes(d), d);
+  assert.ok(!/unsafe-inline|unsafe-eval/.test(csp));
+  assert.equal(blocks['/ticket']['Referrer-Policy'], 'no-referrer');
+  assert.equal(blocks['/ticket']['Cache-Control'], 'no-store');
+  assert.equal(blocks['/request']['Cache-Control'], 'no-store');
 });
 
 // ---- build: config, privacy guard, atomic output ------------------------------
@@ -612,12 +658,11 @@ test('"$" patterns in game names stay literal and do not duplicate the page', as
   assert.equal(page.match(/<\/html>/g).length, 1, 'page tail not duplicated');
   assert.equal(page.match(/<main>/g).length, 1);
   const d = new JSDOM(page).window.document;
-  assert.equal(d.querySelector('.now-row[data-game="mc-hardcore"] .now-name').textContent, name);
+  assert.equal(d.querySelector('.sign-row[data-game="mc-hardcore"] .name-long').textContent, name);
   assert.equal(d.querySelector('#game-mc-hardcore-title').textContent, name);
   const zomboid = d.querySelector('article[data-game="zomboid"]');
-  assert.equal(zomboid.querySelector('.rule-title').textContent, '$`');
-  assert.equal(zomboid.querySelector('.rule-text').textContent, '$&');
-  assert.equal(zomboid.querySelector('.rule-extra').textContent, "$'");
+  assert.equal(zomboid.querySelector('.ticket-rule').textContent, '$`. $&');
+  assert.equal(zomboid.querySelectorAll('.ticket-sub')[1].textContent, "$'");
 });
 
 test('a normal build has no status.json', () => {

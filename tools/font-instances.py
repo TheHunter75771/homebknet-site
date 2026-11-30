@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make static Inter TTFs from the site's variable woff2, for rendering og.png.
 
-The site itself only ships the variable woff2. resvg needs plain TTFs, so this
+The site no longer ships Inter; the variable woff2 lives in tools/fonts/ for the image only. resvg needs plain TTFs, so this
 writes them to tools/.cache/ (not committed). Needs: pip install fonttools brotli
 """
 from pathlib import Path
@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 HERE = Path(__file__).resolve().parent
-SRC = HERE.parent / "src" / "assets" / "fonts" / "inter-5.3.0-latin-wght.woff2"
+SRC = HERE / "fonts" / "inter-5.3.0-latin-wght.woff2"
 OUT = HERE / ".cache"
 WEIGHTS = {"SemiBold": 600, "Bold": 700}
 

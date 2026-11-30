@@ -2,7 +2,9 @@
   {
     "id": "mc-hardcore",
     "name": "Minecraft Hardcore",
+    "short": "Minecraft",
     "game": "Minecraft: Java Edition",
+    "summary": "Java 26.1.2 with Fabric and Hardcore Plus+",
     "address": "game.homebknet.us:25565",
     "version": "26.1.2 with Fabric",
     "mods": "Hardcore Plus+",
@@ -16,8 +18,10 @@
   {
     "id": "zomboid",
     "name": "Project Zomboid",
+    "short": "Zomboid",
     "game": "Project Zomboid",
     "address": "game.homebknet.us:16261",
+    "liveCheck": false,
     "version": null,
     "mods": null,
     "rules": null

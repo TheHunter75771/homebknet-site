@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-owner="{{owner_first_name}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your ticket · homebknet</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1020">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/fonts/big-shoulders-display-2.002-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/copy.js" defer></script>
+<script src="/assets/ticket-core.js" defer></script>
+<script src="/assets/ticket.js" defer></script>
+</head>
+<body>
+<p class="sr-only" id="live" aria-live="polite"></p>
+<div class="wrap page page-narrow page-ticket">
+<header class="site-header">
+<a href="/" class="wordmark disp">homebknet</a>
+<a href="/" class="back"><span class="back-wide">Back to the homepage</span><span class="back-short">Back</span></a>
+</header>
+
+<main>
+<h1 class="sr-only">Your ticket</h1>
+<noscript><p class="panel note-js">This page needs JavaScript to open your ticket. Your login is locked inside your private link, and only your browser can unlock it. Turn JavaScript on and reload, or text {{owner_first_name}}.</p></noscript>
+
+<section class="panel ticket-state" id="tk" data-state="loading" tabindex="-1" aria-labelledby="tk-title" aria-busy="true" hidden>
+<h2 id="tk-title" class="state-title disp"><span class="bulb" aria-hidden="true"></span><span id="tk-title-text">Opening your ticket</span></h2>
+<p id="tk-text">Checking with the server…</p>
+
+<div id="tk-creds" class="creds" hidden>
+<div class="cred">
+<p class="cred-label">Username</p>
+<div class="addr"><code class="addr-value" id="tk-user" data-copy-value></code><button type="button" class="copy-btn" data-copy data-copy-label="Username" hidden><span class="copy-idle">Copy<span class="sr-only"> username</span></span><span class="copy-done">Copied</span><span class="copy-sel">Selected</span></button></div>
+</div>
+<div class="cred">
+<p class="cred-label">Password</p>
+<div class="addr"><code class="addr-value" id="tk-pass" data-copy-value></code><button type="button" class="copy-btn" data-copy data-copy-label="Password" hidden><span class="copy-idle">Copy<span class="sr-only"> password</span></span><span class="copy-done">Copied</span><span class="copy-sel">Selected</span></button></div>
+</div>
+<div class="cred">
+<p class="cred-label">Server address, for the app</p>
+<div class="addr"><code class="addr-value" id="tk-server" data-copy-value></code><button type="button" class="copy-btn" data-copy data-copy-label="Server address" hidden><span class="copy-idle">Copy<span class="sr-only"> server address</span></span><span class="copy-done">Copied</span><span class="copy-sel">Selected</span></button></div>
+</div>
+<p class="once">This shows once. Save it in your password manager now.</p>
+<a href="https://watch.homebknet.us" class="btn btn-gold btn-wide">Start watching</a>
+</div>
+
+<div class="state-actions">
+<button type="button" class="btn btn-line btn-wide" id="tk-retry" hidden>Check again</button>
+<a href="/request" class="btn btn-line btn-wide" id="tk-new" hidden>Send a new request</a>
+</div>
+<p class="stub stub-row" id="tk-access" hidden></p>
+</section>
+</main>
+
+<footer class="site-footer">
+<p>Requests are deleted 30 days after they’re answered. Questions? Write to <a href="mailto:{{contact_email}}">{{contact_email}}</a>.</p>
+<p>No tracking. No cookies.</p>
+</footer>
+</div>
+</body>
+</html>

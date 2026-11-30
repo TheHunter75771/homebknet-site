@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Builds dist/ from src/ for Cloudflare Pages. No dependencies; Node 20 or newer.
+// Pages: index.html (the homepage), request.html (/request) and ticket.html (/ticket).
 //
 //   OWNER_FIRST_NAME=… CONTACT_EMAIL=… node build.mjs
 //   node build.mjs --sample-status=normal   (writes preview/ with a sample status.json, never dist/)
@@ -136,69 +137,64 @@ for (const g of games) {
   if (ids.has(g.id)) fail(`duplicate game id "${g.id}".`);
   ids.add(g.id);
   for (const k of ['name', 'address']) if (!g[k]) fail(`game "${g.id}" is missing "${k}".`);
+  if ('liveCheck' in g && typeof g.liveCheck !== 'boolean') fail(`game "${g.id}": "liveCheck" must be true or false.`);
 }
 
-const chip = (prefix = '') =>
-  `<span class="chip" data-chip${prefix ? ` data-prefix="${esc(prefix)}"` : ''} data-state="na">` +
-  `<svg class="ic chip-ic" aria-hidden="true"><use href="#i-na"/></svg>` +
-  `<span class="chip-word">${esc(prefix)}Status unavailable</span></span>`;
+// A status line: a bulb plus a word, never colour alone. "na" is what visitors without JavaScript
+// see; a game with no live check (liveCheck: false) says so instead, because that never changes.
+const startKey = (g) => (g && g.liveCheck === false ? 'nocheck' : 'na');
+const noCheckAttr = (g) => (g.liveCheck === false ? ' data-nocheck' : '');
+const SIGN_WORD = { na: 'Status unavailable', nocheck: 'No live check · just try joining' };
+const STUB = { na: ['No status', 'Live status unavailable'], nocheck: ['No live check', 'Just try joining'] };
 
-const nowRow = (g) => `<li class="now-row" data-game="${g.id}">
-<div class="now-text"><p class="now-name">${esc(g.name)}</p><p class="now-detail" data-detail hidden></p></div>
-${chip()}
+const signRow = (g) => `<li class="sign-row" data-game="${g.id}"${noCheckAttr(g)} data-state="${startKey(g)}">
+<span class="bulb" aria-hidden="true"></span><span class="sign-name">${g.short ? `<span class="name-long">${esc(g.name)}</span><span class="name-short">${esc(g.short)}</span>` : esc(g.name)}</span><span class="sign-word" data-word>${SIGN_WORD[startKey(g)]}</span>
 </li>`;
 
 function gameCard(g) {
+  const key = startKey(g);
   const titleId = `game-${g.id}-title`;
-  const sub = g.game && g.game !== g.name ? `\n<p class="game-sub">${esc(g.game)}</p>` : '';
+  const summary = g.summary || [g.game && g.game !== g.name ? g.game : null, g.version, g.mods].filter(Boolean).join(' · ');
+  const lines = [];
+  if (summary) lines.push(`<p class="ticket-sub">${esc(summary)}</p>`);
+  if (g.liveCheck === false) lines.push(`<p class="ticket-sub">This server can’t report its status from here.</p>`);
   const r = g.rules;
-  const rule = r && r.title ? `
-<div class="rule${r.tone === 'warn' ? ' rule-warn' : ''}">
-<svg class="ic ic-22 rule-ic" aria-hidden="true"><use href="#${r.tone === 'warn' ? 'i-heart' : 'i-info'}"/></svg>
-<div>
-<p class="rule-title">${esc(r.title)}</p>${r.text ? `\n<p class="rule-text">${esc(r.text)}</p>` : ''}${r.extra ? `\n<p class="rule-extra">${esc(r.extra)}</p>` : ''}
-</div>
-</div>` : '';
-  const facts = [['Version', g.version], ['Mods', g.mods]].filter(([, v]) => v);
-  const dl = facts.length ? `
-<dl class="facts">
-${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('\n')}
-</dl>` : '';
-  return `<article class="card game" data-game="${g.id}" aria-labelledby="${titleId}">
-<div class="game-head">
-<div class="game-id">
-<span class="tile-ic" aria-hidden="true"><svg class="ic"><use href="#i-pad"/></svg></span>
-<div>
-<h3 id="${titleId}" class="game-name">${esc(g.name)}</h3>${sub}
+  if (r && r.title) {
+    lines.push(`<p class="ticket-rule${r.tone === 'warn' ? ' ticket-rule-warn' : ''}"><strong>${esc(r.title)}.</strong>${r.text ? ` ${esc(r.text)}` : ''}</p>`);
+    if (r.extra) lines.push(`<p class="ticket-sub">${esc(r.extra)}</p>`);
+  }
+  return `<article class="ticket" data-game="${g.id}"${noCheckAttr(g)} data-state="${key}" aria-labelledby="${titleId}">
+<div class="ticket-main">
+<h3 id="${titleId}" class="ticket-name disp">${esc(g.name)}</h3>
+${lines.join('\n')}
+<div class="addr">
+<code class="addr-value" data-copy-value>${esc(g.address)}</code>
+<button type="button" class="copy-btn" data-copy hidden><span class="copy-idle">Copy<span class="sr-only"> ${esc(g.name)} address</span></span><span class="copy-done">Copied</span><span class="copy-sel">Selected</span></button>
 </div>
 </div>
-${chip()}
-</div>
-<div class="well" data-well data-state="na">
-<p class="well-text" data-well-text>Live status unavailable. You can still try joining.</p>
-<div class="meter" data-meter hidden><div class="meter-fill" data-meter-fill></div></div>
-</div>${rule}
-<div>
-<p class="field-label">Server address</p>
-<div class="copy">
-<code class="copy-value" data-copy-value>${esc(g.address)}</code>
-<button type="button" class="copy-btn" data-copy hidden><span class="copy-idle"><svg class="ic ic-18" aria-hidden="true"><use href="#i-copy"/></svg>Copy<span class="sr-only"> ${esc(g.name)} address</span></span><span class="copy-done"><svg class="ic ic-18 ic-bold" aria-hidden="true"><use href="#i-check"/></svg>Copied</span><span class="copy-sel"><svg class="ic ic-18" aria-hidden="true"><use href="#i-select"/></svg>Selected</span></button>
-</div>
-</div>${dl}
+<p class="stub"><span class="bulb" aria-hidden="true"></span><span class="stub-word disp" data-word>${STUB[key][0]}</span><span class="stub-detail" data-detail>${STUB[key][1]}</span></p>
 </article>`;
 }
 
-// ---- page -------------------------------------------------------------------
+// ---- pages ------------------------------------------------------------------
 // Every replacement that carries data is a function, so "$&", "$`" and "$'" in the data stay literal.
-let html = await readFile(path.join(SRC, 'index.html'), 'utf8');
-html = html.replace(/<!-- @if (\w+) -->\n?([\s\S]*?)<!-- @endif -->\n?/g, (_, key, body) => (cfg[key] ? body : ''));
-const nowRows = games.map(nowRow).join('\n');
-const gameCards = games.map(gameCard).join('\n');
-html = html.replace('<!-- @now-rows -->', () => nowRows);
-html = html.replace('<!-- @game-cards -->', () => gameCards);
-html = html.replace(/\{\{(\w+)\}\}/g, (m, key) => (key in cfg && cfg[key] ? esc(cfg[key]) : m));
-const left = html.match(/\{\{\w+\}\}|<!-- @[\w-]+/);
-if (left) fail(`unfilled placeholder left in the page: ${left[0]}`);
+const PAGES = ['index.html', 'request.html', 'ticket.html'];
+const pages = {};
+for (const name of PAGES) {
+  let html = await readFile(path.join(SRC, name), 'utf8');
+  html = html.replace(/<!-- @if (\w+) -->\n?([\s\S]*?)<!-- @endif -->\n?/g, (_, key, body) => (cfg[key] ? body : ''));
+  if (name === 'index.html') {
+    const signRows = games.map(signRow).join('\n');
+    const gameCards = games.map(gameCard).join('\n');
+    if (!html.includes('<!-- @sign-rows -->') || !html.includes('<!-- @game-cards -->')) fail('index.html is missing the game placeholders.');
+    html = html.replace('<!-- @sign-rows -->', () => signRows);
+    html = html.replace('<!-- @game-cards -->', () => gameCards);
+  }
+  html = html.replace(/\{\{(\w+)\}\}/g, (m, key) => (key in cfg && cfg[key] ? esc(cfg[key]) : m));
+  const left = html.match(/\{\{\w+\}\}|<!-- @[\w-]+/);
+  if (left) fail(`unfilled placeholder left in ${name}: ${left[0]}`);
+  pages[name] = html;
+}
 
 // ---- output (into the temp folder) ----------------------------------------------
 // Same parent as OUT, so the final rename stays on one filesystem and is atomic. Plain mkdir (not
@@ -218,18 +214,19 @@ const minifyCss = (css) => css
   .replace(/;}/g, '}')
   .trim();
 
+const ASSETS = ['assets/site.css', 'assets/copy.js', 'assets/status.js', 'assets/ticket-core.js', 'assets/request.js', 'assets/ticket.js'];
 const hashed = {};
-for (const rel of ['assets/site.css', 'assets/status.js']) {
+for (const rel of ASSETS) {
   let buf = await readFile(path.join(SRC, rel));
   if (rel.endsWith('.css')) buf = Buffer.from(minifyCss(buf.toString('utf8')) + '\n');
   const hash = createHash('sha256').update(buf).digest('hex').slice(0, 10);
   const out = rel.replace(/(\.\w+)$/, (ext) => `.${hash}${ext}`);
   await writeFile(path.join(tmp, out), buf);
   hashed[rel] = out;
-  if (!html.includes(`"/${rel}"`)) fail(`index.html does not reference /${rel}`);
-  html = html.replaceAll(`"/${rel}"`, () => `"/${out}"`);
+  if (!PAGES.some((name) => pages[name].includes(`"/${rel}"`))) fail(`no page references /${rel}`);
+  for (const name of PAGES) pages[name] = pages[name].replaceAll(`"/${rel}"`, () => `"/${out}"`);
 }
-await writeFile(path.join(tmp, 'index.html'), html);
+for (const name of PAGES) await writeFile(path.join(tmp, name), pages[name]);
 
 const statics = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'og.png', '_headers'];
 for (const f of statics) await copyFile(path.join(SRC, f), path.join(tmp, f));
@@ -298,14 +295,26 @@ for (const rel of await textFiles(tmp)) {
 }
 
 // ---- size report ----------------------------------------------------------------
+// Per page: the HTML, every stylesheet and script it loads, the fonts the stylesheet names and the
+// favicon. Images (og.png, the touch icon) are left out, as the brief says.
+const sizeOf = async (rel) => (await readFile(path.join(tmp, rel))).length;
+const gzOf = async (rel) => gzipSync(await readFile(path.join(tmp, rel))).length;
+const css = await readFile(path.join(tmp, hashed['assets/site.css']), 'utf8');
+const fonts = [...new Set([...css.matchAll(/url\("?\/(assets\/fonts\/[^")]+\.woff2)"?\)/g)].map((m) => m[1]))];
 const report = [];
-let total = 0;
-const budgeted = ['index.html', hashed['assets/site.css'], hashed['assets/status.js'], 'favicon.svg',
-  ...(await readdir(path.join(tmp, 'assets', 'fonts'))).filter((f) => f.endsWith('.woff2')).map((f) => `assets/fonts/${f}`)];
-for (const rel of budgeted) {
-  const buf = await readFile(path.join(tmp, rel));
-  total += buf.length;
-  report.push(`  ${rel.padEnd(34)} ${String(buf.length).padStart(7)} B   gzip ${String(gzipSync(buf).length).padStart(6)} B`);
+const totals = {};
+for (const name of PAGES) {
+  const refs = [...pages[name].matchAll(/(?:href|src)="\/(assets\/[^"]+\.(?:css|js))"/g)].map((m) => m[1]);
+  const files = [name, ...new Set(refs), ...fonts, 'favicon.svg'];
+  let total = 0;
+  report.push(`  ${name}`);
+  for (const rel of files) {
+    const n = await sizeOf(rel);
+    total += n;
+    report.push(`    ${rel.padEnd(52)} ${String(n).padStart(7)} B   gzip ${String(await gzOf(rel)).padStart(6)} B`);
+  }
+  totals[name] = total;
+  report.push(`    ${'total before images'.padEnd(52)} ${String(total).padStart(7)} B   budget ${BUDGET_BYTES} B`);
 }
 
 // ---- every check passed: swap the new build into place --------------------------
@@ -319,6 +328,5 @@ committed = true;
 
 console.log(`build: wrote ${shown(OUT)}`);
 console.log(report.join('\n'));
-console.log(`  ${'total before images'.padEnd(34)} ${String(total).padStart(7)} B   budget ${BUDGET_BYTES} B`);
-if (total > BUDGET_BYTES) console.warn('build: warning, over the 100 KB budget.');
+for (const name of PAGES) if (totals[name] > BUDGET_BYTES) console.warn(`build: warning, ${name} is over the 100 KB budget.`);
 if (sample) console.log(`build: sample status "${sample}" written to ${shown(path.join(OUT, 'status.json'))} (local preview only)`);

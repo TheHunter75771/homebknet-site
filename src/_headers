@@ -6,5 +6,17 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
   Cross-Origin-Opener-Policy: same-origin
 
+# The request and pickup pages: never cached, never indexed. /ticket carries the private link in its
+# "#" part; no-referrer is already set above for every page and is repeated here on purpose, so the
+# rule for this page can't be lost if the one above changes.
+/request
+  Cache-Control: no-store
+  X-Robots-Tag: noindex
+
+/ticket
+  Referrer-Policy: no-referrer
+  Cache-Control: no-store
+  X-Robots-Tag: noindex
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

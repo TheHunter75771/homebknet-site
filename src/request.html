@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-owner="{{owner_first_name}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask for a ticket · homebknet</title>
+<meta name="description" content="Request a streaming account on homebknet.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1020">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/fonts/big-shoulders-display-2.002-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/copy.js" defer></script>
+<script src="/assets/ticket-core.js" defer></script>
+<script src="/assets/request.js" defer></script>
+</head>
+<body>
+<p class="sr-only" id="live" aria-live="polite"></p>
+<div class="wrap page page-narrow">
+<header class="site-header">
+<a href="/" class="wordmark disp">homebknet</a>
+<a href="/" class="back"><span class="back-wide">Back to the homepage</span><span class="back-short">Back</span></a>
+</header>
+
+<main class="split">
+<section class="split-intro" aria-labelledby="rq-title">
+<p class="eyebrow">Box office</p>
+<h1 id="rq-title" class="h1 disp">Ask for a ticket</h1>
+<p class="lead">Request a streaming account. {{owner_first_name}} reviews each one by hand, and you pick up your login from a private link.</p>
+<ol class="steps steps-list">
+<li class="step"><span class="step-num disp" aria-hidden="true">1</span><div class="step-body"><h2 class="step-title">Send this form</h2><p>You get a private link right away. Keep it: it’s the only way to pick up your login.</p></div></li>
+<li class="step"><span class="step-num disp" aria-hidden="true">2</span><div class="step-body"><h2 class="step-title">{{owner_first_name}} approves it</h2><p>{{owner_first_name}} gets a notification, then picks your username and what you can watch.</p></div></li>
+<li class="step"><span class="step-num disp" aria-hidden="true">3</span><div class="step-body"><h2 class="step-title">Open your link</h2><p>It shows your username and a password, once. Then you’re in.</p></div></li>
+</ol>
+</section>
+
+<div class="split-form">
+<noscript><p class="panel note-js">This form needs JavaScript to keep your login private. Turn JavaScript on and reload, or text {{owner_first_name}} instead.</p></noscript>
+
+<form class="panel form" id="rq-form" novalidate aria-labelledby="rq-title">
+<fieldset id="rq-fields" disabled>
+<legend class="sr-only">Your request</legend>
+<div class="field">
+<label for="rq-name">Your name</label>
+<small id="rq-name-hint">So {{owner_first_name}} knows who’s asking.</small>
+<input id="rq-name" name="name" type="text" maxlength="60" autocomplete="name" required aria-describedby="rq-name-hint rq-name-err">
+<p class="field-err" id="rq-name-err" hidden></p>
+</div>
+<div class="field">
+<label for="rq-user">Username you’d like</label>
+<small id="rq-user-hint">Optional. Lowercase letters, numbers, dots, dashes or underscores. {{owner_first_name}} may change it.</small>
+<input id="rq-user" name="username" type="text" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="rq-user-hint rq-user-err">
+<p class="field-err" id="rq-user-err" hidden></p>
+</div>
+<div class="field">
+<label for="rq-contact">How can {{owner_first_name}} reach you?</label>
+<small id="rq-contact-hint">Optional. A phone number or email, only used about this request.</small>
+<input id="rq-contact" name="contact" type="text" maxlength="100" autocomplete="off" aria-describedby="rq-contact-hint rq-contact-err">
+<p class="field-err" id="rq-contact-err" hidden></p>
+</div>
+<div class="field">
+<label for="rq-code">House code</label>
+<small id="rq-code-hint">{{owner_first_name}} gives this out in person or by text. It keeps strangers and bots out.</small>
+<input id="rq-code" name="houseCode" type="text" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="rq-code-hint rq-code-err">
+<p class="field-err" id="rq-code-err" hidden></p>
+</div>
+<div class="field">
+<label class="check" for="rq-ok"><input id="rq-ok" name="agree" type="checkbox" required aria-describedby="rq-ok-err">I’ll keep my login to myself.</label>
+<p class="field-err" id="rq-ok-err" hidden></p>
+</div>
+<p class="form-err" id="rq-err" role="alert" hidden></p>
+<button type="submit" class="btn btn-gold btn-wide" id="rq-send">Send request</button>
+</fieldset>
+<p class="fine">Requests are deleted 30 days after they’re answered. No tracking, no cookies.</p>
+</form>
+
+<section class="panel ticket-state" id="rq-done" data-bulb="off" tabindex="-1" aria-labelledby="rq-done-title" hidden>
+<h2 id="rq-done-title" class="state-title disp"><span class="bulb" aria-hidden="true"></span>Request sent</h2>
+<p>Save this link. It’s the only way to pick up your login, and nobody else can open it.</p>
+<div class="addr addr-link">
+<code class="addr-value" id="rq-link" data-copy-value></code>
+<button type="button" class="copy-btn" id="rq-copy" data-copy data-copy-label="Link" hidden><span class="copy-idle">Copy<span class="sr-only"> your private link</span></span><span class="copy-done">Copied</span><span class="copy-sel">Selected</span></button>
+</div>
+<p class="fine">This browser keeps a copy too, so the link also works from here later. Waiting for {{owner_first_name}}: most requests are answered within a day.</p>
+<a class="btn btn-line btn-wide" id="rq-open" href="/ticket">Open my ticket</a>
+</section>
+</div>
+</main>
+
+<footer class="site-footer">
+<p>Requests are deleted 30 days after they’re answered. Questions? Write to <a href="mailto:{{contact_email}}">{{contact_email}}</a>.</p>
+<p>No tracking. No cookies.</p>
+</footer>
+</div>
+</body>
+</html>

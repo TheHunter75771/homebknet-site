@@ -1,8 +1,9 @@
 /*
- * homebknet live status.
- * The page is complete without this file. It ships showing "Status unavailable";
- * this script fetches /status.json (same origin, served by a Worker), fills in the
- * chips, and turns on the copy buttons when the clipboard is usable.
+ * homebknet live status, for the homepage sign and the game tickets.
+ * The page is complete without this file. It ships with every bulb dashed and the word
+ * "Status unavailable" (or "No live check" for a game that has none); this script fetches
+ * /status.json (same origin, served by a Worker) and fills in the real state.
+ * Every state is a bulb AND a word: lit = running, outlined = asleep or offline, dashed = unknown.
  */
 (function () {
   'use strict';
@@ -10,78 +11,50 @@
   var STATUS_URL = '/status.json';
   var POLL_MS = 60000;
   var TIMEOUT_MS = 6000;
-  var COPY_RESET_MS = 2400;
   // 0 turns this off. Set to e.g. 15 to treat data older than that as unavailable.
   var STALE_MINUTES = 0;
 
   var doc = document;
   var owner = doc.documentElement.getAttribute('data-owner') || 'the owner';
-
-  var TONES = {
-    online:   { word: 'Online',             icon: 'ok' },
-    offline:  { word: 'Offline',            icon: 'fail' },
-    asleep:   { word: 'Asleep',             icon: 'sleep' },
-    starting: { word: 'Starting',           icon: 'start' },
-    unknown:  { word: 'Unknown',            icon: 'unknown' },
-    na:       { word: 'Status unavailable', icon: 'na' }
-  };
   var KNOWN = { online: 1, offline: 1, starting: 1, unknown: 1 };
-
-  // Raw state from the JSON to what the page shows. Offline is normal for games.
-  function toKey(state, isGame) {
-    if (!KNOWN[state]) return 'unknown';
-    if (state === 'offline' && isGame) return 'asleep';
-    return state;
-  }
 
   function $(sel, root) { return (root || doc).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || doc).querySelectorAll(sel)); }
 
-  function setChip(chip, key) {
-    var tone = TONES[key] || TONES.unknown;
-    chip.setAttribute('data-state', key);
-    var use = $('use', chip);
-    if (use) use.setAttribute('href', '#i-' + tone.icon);
-    var word = $('.chip-word', chip);
-    if (word) word.textContent = (chip.getAttribute('data-prefix') || '') + tone.word;
-  }
-
-  function setDetail(row, text) {
-    var el = $('[data-detail]', row);
-    if (!el) return;
-    el.textContent = text;
-    el.hidden = !text;
+  // Raw state from the JSON to what the page shows. Offline is normal for games ("asleep").
+  // A game whose card says it has no live check keeps saying so unless the data has real news.
+  function toKey(state, isGame, noCheck) {
+    if (!KNOWN[state]) state = 'unknown';
+    if (noCheck && (state === 'unknown' || state === 'offline')) return 'nocheck';
+    if (state === 'offline' && isGame) return 'asleep';
+    return state;
   }
 
   function isNum(n) { return typeof n === 'number' && isFinite(n) && n >= 0; }
-  function players(g) {
-    return isNum(g.players) && isNum(g.maxPlayers) && g.maxPlayers > 0 ? g.players + ' of ' + g.maxPlayers + ' playing' : '';
+  function count(g) {
+    return isNum(g.players) && isNum(g.maxPlayers) && g.maxPlayers > 0 ? g.players + ' of ' + g.maxPlayers : '';
   }
 
-  function watchDetail(key) {
-    return {
-      online: 'Movies and shows',
-      offline: 'Usually back within minutes',
-      starting: 'Starting up',
-      unknown: 'Can’t check right now'
-    }[key] || '';
+  var WATCH_WORD = { online: 'Open now', offline: 'Offline', starting: 'Starting', unknown: 'Unknown', na: 'Status unavailable' };
+
+  function signWord(key, g) {
+    if (key === 'online') return count(g) ? count(g) + ' playing' : 'Online';
+    return { asleep: 'Asleep', starting: 'Starting', unknown: 'Unknown', na: 'Status unavailable',
+      nocheck: 'No live check · just try joining' }[key] || 'Unknown';
   }
 
-  function gameRowDetail(key, g) {
-    if (key === 'online') return players(g);
-    if (key === 'asleep') return 'Ask ' + owner + ' to start it';
-    if (key === 'starting') return 'Waking up now';
-    if (key === 'unknown') return 'Can’t check right now';
-    return '';
+  function stub(key, g) {
+    switch (key) {
+      case 'online': return ['Online', count(g) || 'Ready to join'];
+      case 'asleep': return ['Asleep', 'Ask ' + owner + ' to start it'];
+      case 'starting': return ['Starting', 'Try again in a minute'];
+      case 'nocheck': return ['No live check', 'Just try joining'];
+      case 'na': return ['No status', 'Live status unavailable'];
+      default: return ['Unknown', 'Can’t check right now'];
+    }
   }
 
-  function gameWell(key, g) {
-    if (key === 'online') return players(g) || 'Online and ready';
-    if (key === 'asleep') return 'Asleep. Ask ' + owner + ' to start it.';
-    if (key === 'starting') return 'Waking up. Try joining again in a minute.';
-    if (key === 'unknown') return 'Can’t check this one right now. It might still be running.';
-    return 'Live status unavailable. You can still try joining.';
-  }
+  function setText(el, text) { if (el) el.textContent = text; }
 
   function minutesSince(iso) {
     var t = Date.parse(iso);
@@ -90,11 +63,11 @@
   }
 
   function agoText(mins) {
-    if (mins === null) return 'Live status';
-    if (mins < 1) return 'Updated just now';
-    if (mins < 60) return 'Updated ' + mins + ' min ago';
+    if (mins === null) return 'Live';
+    if (mins < 1) return 'Live, updated just now';
+    if (mins < 60) return 'Live, updated ' + mins + ' min ago';
     var hrs = Math.floor(mins / 60);
-    return 'Updated ' + hrs + (hrs === 1 ? ' hour' : ' hours') + ' ago';
+    return 'Live, updated ' + hrs + (hrs === 1 ? ' hour' : ' hours') + ' ago';
   }
 
   var dismissedNotice = null;
@@ -104,10 +77,7 @@
     if (!box) return;
     var text = notice && typeof notice.text === 'string' ? notice.text.trim() : '';
     if (!text || text === dismissedNotice) { box.hidden = true; return; }
-    var warn = notice.level === 'warn';
-    box.setAttribute('data-level', warn ? 'warn' : 'info');
-    var use = $('.notice-ic use', box);
-    if (use) use.setAttribute('href', warn ? '#i-warn' : '#i-info');
+    box.setAttribute('data-level', notice.level === 'warn' ? 'warn' : 'info');
     $('#notice-text').textContent = text;
     box.hidden = false;
   }
@@ -121,18 +91,18 @@
     }
 
     // Watch
-    var wKey = ok ? toKey(data.watch && data.watch.state, false) : 'na';
-    $$('[data-chip]', $('.now-row[data-svc="watch"]')).concat($$('[data-svc-chip="watch"]')).forEach(function (c) { setChip(c, wKey); });
-    setDetail($('.now-row[data-svc="watch"]'), watchDetail(wKey));
-    var now = $('#now');
-    if (now) now.setAttribute('data-watch', wKey);
-    var down = wKey === 'offline';
-    var alertBox = $('#watch-alert');
-    if (alertBox) alertBox.hidden = !down;
+    var wKey = ok ? toKey(data.watch && data.watch.state, false, false) : 'na';
+    var wRow = $('.sign-row[data-svc="watch"]');
+    if (wRow) {
+      wRow.setAttribute('data-state', wKey);
+      setText($('[data-word]', wRow), WATCH_WORD[wKey]);
+    }
+    var sign = $('#sign');
+    if (sign) sign.setAttribute('data-watch', wKey);
     var heroDown = $('#hero-down');
-    if (heroDown) heroDown.hidden = !down;
+    if (heroDown) heroDown.hidden = wKey !== 'offline';
 
-    // Games: match page cards to JSON entries by id
+    // Games: match rows and tickets to JSON entries by id
     var list = ok && Array.isArray(data.games) ? data.games : [];
     var byId = {};
     list.forEach(function (g) { if (g && typeof g.id === 'string') byId[g.id] = g; });
@@ -140,31 +110,21 @@
     $$('[data-game]').forEach(function (el) {
       var id = el.getAttribute('data-game');
       var g = byId[id] || {};
-      var key = ok ? toKey(g.state, true) : 'na';
-      $$('[data-chip]', el).forEach(function (c) { setChip(c, key); });
-      if (el.classList.contains('now-row')) {
-        setDetail(el, gameRowDetail(key, g));
-        return;
-      }
-      var well = $('[data-well]', el);
-      if (well) {
-        well.setAttribute('data-state', key);
-        $('[data-well-text]', well).textContent = gameWell(key, g);
-        var meter = $('[data-meter]', well);
-        var showMeter = key === 'online' && !!players(g);
-        if (meter) {
-          meter.hidden = !showMeter;
-          if (showMeter) {
-            var pct = Math.max(4, Math.min(100, Math.round(g.players / g.maxPlayers * 100)));
-            $('[data-meter-fill]', meter).style.width = pct + '%';
-          }
-        }
+      var noCheck = el.hasAttribute('data-nocheck');
+      var key = ok ? toKey(g.state, true, noCheck) : (noCheck ? 'nocheck' : 'na');
+      el.setAttribute('data-state', key);
+      if (el.classList.contains('sign-row')) {
+        setText($('[data-word]', el), signWord(key, g));
+      } else {
+        var s = stub(key, g);
+        setText($('[data-word]', el), s[0]);
+        setText($('[data-detail]', el), s[1]);
       }
     });
 
-    // Panel text
-    $('#now-updated').textContent = ok ? agoText(mins) : (note || 'Live status couldn’t load');
-    $('#now-na').hidden = ok;
+    setText($('#now-updated'), ok ? agoText(mins) : (note || 'Live status couldn’t load'));
+    var na = $('#now-na');
+    if (na) na.hidden = ok;
 
     renderNotice(ok ? data.notice : null);
   }
@@ -182,40 +142,6 @@
       .then(function () { clearTimeout(timer); });
   }
 
-  // Copy buttons stay hidden unless copying can actually work.
-  function initCopy() {
-    var canCopy = !!(navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext);
-    if (!canCopy) return;
-    var live = $('#live');
-    $$('[data-copy]').forEach(function (btn) {
-      var value = $('[data-copy-value]', btn.parentElement);
-      if (!value) return;
-      btn.hidden = false;
-      var reset = null;
-      btn.addEventListener('click', function () {
-        var text = value.textContent.trim();
-        clearTimeout(reset);
-        navigator.clipboard.writeText(text).then(function () {
-          btn.setAttribute('data-copied', 'done');
-          if (live) live.textContent = 'Address copied to your clipboard';
-        }, function () {
-          var sel = window.getSelection();
-          var range = doc.createRange();
-          range.selectNodeContents(value);
-          sel.removeAllRanges();
-          sel.addRange(range);
-          btn.setAttribute('data-copied', 'selected');
-          if (live) live.textContent = 'Address selected. Copy it from your device’s menu.';
-        }).then(function () {
-          reset = setTimeout(function () {
-            btn.removeAttribute('data-copied');
-            if (live) live.textContent = '';
-          }, COPY_RESET_MS);
-        });
-      });
-    });
-  }
-
   function initNotice() {
     var x = $('#notice-x');
     if (!x) return;
@@ -226,10 +152,9 @@
   }
 
   function start() {
-    initCopy();
     initNotice();
     if (typeof fetch !== 'function') return;
-    $('#now-updated').textContent = 'Checking live status…';
+    setText($('#now-updated'), 'Checking live status…');
     load();
     setInterval(function () {
       if (doc.visibilityState === 'visible') load();
