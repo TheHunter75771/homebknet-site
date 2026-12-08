@@ -6,6 +6,6 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "node build.mjs",
-    "preview": "node build.mjs --sample-status=normal && python3 -m http.server 8788 --directory preview"
+    "preview": "node build.mjs --sample-status=normal && node tools/serve.mjs preview --port 8788 --fake-api"
   }
 }
