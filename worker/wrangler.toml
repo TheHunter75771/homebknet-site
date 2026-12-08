@@ -4,7 +4,7 @@
 name = "homebknet-status"
 main = "src/index.js"
 # The date the pinned wrangler's workerd declares (require('workerd').compatibilityDate); raise both together.
-compatibility_date = "2026-10-19"
+compatibility_date = "2026-12-03"
 
 # Reachable only through the route below: no *.workers.dev address and no preview URLs, so the
 # probes can't be triggered from anywhere that skips the per-data-center cache.

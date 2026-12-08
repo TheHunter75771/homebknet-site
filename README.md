@@ -78,7 +78,7 @@ node tools/serve.mjs preview --port 8788 --fake-api
 `_headers`, so the CSP is enforced locally). `--fake-api` answers the request API from memory: the house
 code is `letmein` (the code `limit` answers "try tomorrow"), and `/__fake` lists requests with links to
 approve or deny them. Approving seals a made-up login exactly as the home server will. None of this is
-deployed. (`npm run preview` still uses Python's server, which can't serve `/request` or `/ticket`.)
+deployed. (`npm run preview` runs both commands with the default sample.)
 
 `--sample-status=normal` builds with a sample status. A sample build writes to
 `preview/` (git-ignored) with a fake `status.json`, and it never writes to `dist/`, so the sample can't
